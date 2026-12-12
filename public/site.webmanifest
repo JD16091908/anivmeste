@@ -1,24 +1,17 @@
 {
-  "name": "Anivmeste",
-  "short_name": "Anivmeste",
+  "name": "AniVmeste",
+  "short_name": "AniVmeste",
   "description": "Сервис для совместного и одиночного просмотра аниме",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#11192E",
-  "theme_color": "#11192E",
+  "background_color": "#100e1c",
+  "theme_color": "#100e1c",
   "icons": [
     {
-      "src": "/favicon.png",
-      "sizes": "32x32",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "/mascot-icon.png",
+      "sizes": "192x192",
+      "type": "image/png"
     }
   ]
 }

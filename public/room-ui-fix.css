@@ -24,10 +24,9 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 330px;
   grid-template-areas:
-    "search search"
-    "selected nickname"
+    "search nickname"
     "player chat"
-    "ad ad";
+    "selected selected";
   gap: 14px;
   align-items: start;
   width: 100%;
@@ -56,11 +55,6 @@ body {
 
 .selected-anime-panel {
   grid-area: selected;
-  align-self: start;
-}
-
-.room-ad-shell {
-  grid-area: ad;
   align-self: start;
 }
 
@@ -849,11 +843,10 @@ body {
     grid-template-columns: 1fr;
     grid-template-areas:
       "search"
-      "selected"
-      "nickname"
       "player"
       "chat"
-      "ad";
+      "nickname"
+      "selected";
     gap: 12px;
     padding: 8px;
     align-items: start;

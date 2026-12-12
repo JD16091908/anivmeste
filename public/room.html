@@ -10,21 +10,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <title>Комната просмотра — Anivmeste</title>
+  <title>Комната просмотра — AniVmeste</title>
   <meta name="robots" content="noindex,nofollow,noarchive" />
   <link rel="canonical" href="https://anivmeste.ru/" />
 
-  <link rel="icon" type="image/png" href="/favicon.png" />
   <link rel="stylesheet" href="/room.css?v=sync2" />
   <link rel="stylesheet" href="/room-polish.css?v=sync2" />
   <link rel="stylesheet" href="/room-mobile-fix.css" />
   <link rel="stylesheet" href="/overlay-patch.css" />
-  <link rel="stylesheet" href="/room-ui-fix.css" />
+  <link rel="stylesheet" href="/room-ui-fix.css?v=brand1" />
 
-  <script>window.yaContextCb = window.yaContextCb || [];</script>
-  <script src="https://yandex.ru/ads/system/context.js" async></script>
 
   <script src="/config.js"></script>
+  <link rel="icon" type="image/png" href="/mascot-icon.png">
+  <link rel="apple-touch-icon" href="/mascot-icon.png">
+  <meta name="theme-color" content="#100e1c">
+  <link rel="stylesheet" href="/brand.css?v=1">
 </head>
 <body>
 
@@ -33,25 +34,23 @@
   <header class="top-bar">
     <div class="top-bar-left">
       <a href="/" class="logo-btn" aria-label="На главную AniVmeste">
-        <img src="/favicon.svg" alt="" class="logo-btn-icon" />
-        <span class="logo-btn-text">AniVmeste</span>
-      </a>
+<span class="av-brand"><img src="/mascot-icon.png" alt="" width="56" height="56"><span>Ani<b>Vmeste</b></span></span>      </a>
     </div>
 
     <div class="top-center">
       <span id="roomTitle">Комната просмотра</span>
       <button id="copyLinkBtn" class="small-btn" type="button" title="Скопировать ссылку-приглашение">
-        🔗 Пригласить
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6M10 6l2-2a5.65 5.65 0 0 1 8 8l-2 2M14 18l-2 2a5.65 5.65 0 0 1-8-8l2-2"/></svg> Пригласить
       </button>
     </div>
 
     <div class="top-actions">
       <span id="hostBadge" class="host-badge">👀 Зритель</span>
       <button id="cinemaModeBtn" class="small-btn" type="button" title="Режим кинотеатра">
-        🎬 Кино
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 20 12 6 20Z"/></svg> Кино
       </button>
       <button id="supportRoomBtn" class="small-btn room-support-btn" type="button" title="Поддержать проект">
-        ❤️ Поддержать
+        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21 3 12C-3 5 6-1 12 6 18-1 27 5 21 12Z"/></svg> Поддержать
       </button>
     </div>
   </header>
@@ -62,7 +61,7 @@
 
       <div class="center-search-panel anime-search-section">
         <div class="center-search-head">
-          <h2>🔍 Поиск аниме</h2>
+          <h2><label for="searchInput">Поиск аниме</label></h2>
           <span id="hostSearchHint" class="muted-text center-search-hint">
             Вы можете искать тайтлы и запускать плеер для всей комнаты
           </span>
@@ -77,7 +76,7 @@
             spellcheck="false"
             placeholder="Введите название аниме..."
           />
-          <span class="center-search-icon">🔍</span>
+          <span class="center-search-icon"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg></span>
           <div class="search-dropdown" id="animeList"></div>
         </div>
 
@@ -95,33 +94,13 @@
         <div class="player-wrapper" id="playerWrapper"></div>
         <div id="syncStatus" role="status"></div>
       </div>
-
-      <div class="room-ad-shell" aria-label="Рекламный блок">
-        <div class="room-ad-head">
-          <div class="room-ad-title">Поддержите развитие Anivmeste</div>
-          <div class="room-ad-label">реклама</div>
-        </div>
-
-        <div class="room-ad-body">
-          <div id="yandex_rtb_R-A-19183261-1"></div>
-          <script>
-            window.yaContextCb.push(() => {
-              Ya.Context.AdvManager.render({
-                blockId: "R-A-19183261-1",
-                renderTo: "yandex_rtb_R-A-19183261-1"
-              });
-            });
-          </script>
-        </div>
-      </div>
-
     </div>
 
     <aside class="right-sidebar">
 
       <div class="block nickname-block">
         <div class="nickname-panel">
-          <span class="nickname-label">Ваш ник</span>
+          <label for="nicknameInput" class="nickname-label">Ваш ник</label>
           <div class="nickname-row">
             <input
               id="nicknameInput"
