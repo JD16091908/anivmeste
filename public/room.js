@@ -1276,13 +1276,14 @@ function bindSocketEvents() {
 
   socket.on('system-message', ({ text }) => sys(text));
 
-  socket.on('chat-message', ({ username: author, message, time }) => {
+  socket.on('chat-message', ({ username: author, message, time, chatStyle, isSelf }) => {
     if (!chatMessages || !window.ChatModule) return;
 
-    const isSelfMessage = author === username;
+    const isSelfMessage = isSelf === true;
 
     window.ChatModule.appendMessage(chatMessages, {
       username: author,
+      chatStyle,
       message,
       time,
       isSelf: isSelfMessage

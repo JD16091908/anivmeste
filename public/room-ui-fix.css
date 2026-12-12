@@ -218,7 +218,8 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  height: 100%;
+  height: auto;
+  contain: size;
   margin-top: 0 !important;
 }
 
@@ -605,13 +606,12 @@ body {
   }
 
   .chat-block {
-    min-height: 420px;
-    height: auto;
+    min-height: 0;
+    height: clamp(440px, 65vh, 640px);
+    height: clamp(440px, 65svh, 640px);
   }
 
-  .chat-messages {
-    min-height: 320px;
-  }
+
 
   .player-wrapper {
     width: 100%;
@@ -654,10 +654,7 @@ body {
     max-width: 100%;
   }
 
-  .chat-block {
-    min-height: 360px;
-    height: auto;
-  }
+  .users-list { max-height: 128px; }
 
   .chat-block-header {
     gap: 8px;
@@ -670,9 +667,7 @@ body {
     font-size: 12px;
   }
 
-  .chat-messages {
-    min-height: 260px;
-  }
+
 
   .chat-input-box {
     grid-template-columns: 1fr;
@@ -772,4 +767,43 @@ body {
 @media (max-width: 360px) {
   #toggleUsersPanelBtn { padding: 0 8px; gap: 4px; }
   .users-list { padding: 0 10px; }
+}
+
+#chatMessages {
+  min-height: 0;
+  flex: 1 1 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 10px;
+  gap: 0;
+  scrollbar-color: #655486 transparent;
+  scrollbar-width: thin;
+}
+#chatMessages > .chat-message {
+  flex: none;
+  padding: 11px 1px;
+  box-shadow: none;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+#chatMessages > .chat-message + .chat-message { border-top: 1px solid #ffffff10; }
+.chat-entry {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 3px 10px;
+  align-content: start;
+}
+.chat-cat {
+  grid-row: 1 / span 2;
+  justify-self: center;
+  background: url('/chat-cats.webp') no-repeat;
+}
+.chat-entry .chat-message-header { margin: 0; gap: 6px; }
+.chat-entry strong { color: var(--author); font-weight: 800; overflow-wrap: anywhere; }
+.chat-entry .chat-time { color: #a9a0bb; font-size: 11px; }
+.chat-entry .chat-message-body { color: #eee9fb; line-height: 1.45; overflow-wrap: anywhere; }
+.chat-entry a { color: #b6caff; text-underline-offset: 3px; }
+@media (max-width: 768px) {
+  #usersList { max-height: 128px; }
 }

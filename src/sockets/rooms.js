@@ -75,6 +75,7 @@ function getRoom(roomId) {
   if (!rooms.has(safeRoomId)) {
     rooms.set(safeRoomId, {
       users: new Map(),
+      chatStyles: new Map(),
       hostKey: null,
       version: 0,
       barrier: 0,
@@ -196,6 +197,25 @@ function safeEmbed(value) {
   }
 }
 
+// Keep a room-local style across renames and short disconnects.
+function chatStyleFor(room, key) {
+  const styles = room.chatStyles;
+  if (styles.has(key)) return styles.get(key);
+  if (styles.size >= 256) {
+    for (const previous of styles.keys()) {
+      if (!room.users.has(previous)) {
+        styles.delete(previous);
+        break;
+      }
+    }
+  }
+  const used = new Set(styles.values());
+  let slot = 0;
+  while (used.has(slot)) slot++;
+  styles.set(key, slot);
+  return slot;
+}
+
 function registerRoomSockets(io) {
   io.on('connection', socket => {
     let id, key, room;
@@ -213,6 +233,7 @@ function registerRoomSockets(io) {
       clearRoomCleanup(room);
       socket.join(id);
       room.users.set(key, {
+        chatStyle: chatStyleFor(room, key),
         socketId: socket.id, userKey: key, username: sanitizeUsername(data.username),
         currentTime: 0, paused: true, timeUpdatedAt: Date.now()
       });
@@ -290,12 +311,14 @@ function registerRoomSockets(io) {
     listen('chat-message', (data, user) => {
       const message = String(data.message || '').trim().slice(0, 300);
       if (!message || data.rulesVersion !== 1) return;
-      io.to(id).emit('chat-message', {
-        username: user.username, message,
+      const entry = {
+        username: user.username, message, chatStyle: user.chatStyle,
         time: new Date().toLocaleTimeString('ru-RU', {
           timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit'
         })
-      });
+      };
+      socket.to(id).emit('chat-message', entry);
+      socket.emit('chat-message', { ...entry, isSelf: true });
     });
     socket.on('disconnect', () => {
       if (room?.users.get(key)?.socketId !== socket.id) return;
