@@ -1,46 +1,5 @@
-const USERNAME_STORAGE = 'username';
-
 const CONFIG = window.AnivmesteConfig || {};
 const SUPPORT_CONFIG = CONFIG.support || {};
-
-function safeLocalStorageGet(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function safeLocalStorageSet(key, value) {
-  try {
-    localStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function sanitizeUsername(name) {
-  return String(name || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .slice(0, 30);
-}
-
-function generateRandomNickname() {
-  const adj = ['Swift', 'Silent', 'Crimson', 'Shadow', 'Wild', 'Epic', 'Neon', 'Velvet'];
-  const noun = ['Fox', 'Wolf', 'Dragon', 'Ninja', 'Hunter', 'Blade', 'Star', 'Ghost'];
-  return `${adj[Math.floor(Math.random() * adj.length)]} ${noun[Math.floor(Math.random() * noun.length)]}`;
-}
-
-function getSavedUsername() {
-  const saved = sanitizeUsername(safeLocalStorageGet(USERNAME_STORAGE));
-  if (saved) return saved;
-
-  const generated = generateRandomNickname();
-  safeLocalStorageSet(USERNAME_STORAGE, generated);
-  return generated;
-}
 
 function generateSecureToken(length = 24) {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -51,16 +10,8 @@ function generateSecureToken(length = 24) {
   return result;
 }
 
-function buildRoomUrl(roomId, username) {
-  const params = new URLSearchParams();
-  if (username) params.set('username', username);
-  const qs = params.toString();
-  return qs ? `/room/${encodeURIComponent(roomId)}?${qs}` : `/room/${encodeURIComponent(roomId)}`;
-}
-
 function redirectToRoom(roomId, username) {
-  const targetUrl = buildRoomUrl(roomId, username);
-  window.location.assign(targetUrl);
+  window.location.assign(window.AniNick.roomLink(roomId, username));
 }
 
 function removeLegacyJoinControls() {
@@ -155,13 +106,15 @@ function setupHomeActions() {
 
   if (!usernameInput || !createRoomBtn || !soloWatchBtn) return;
 
-  usernameInput.value = getSavedUsername();
+  function refreshNickname() {
+    usernameInput.value = window.AniNick.next();
+  }
+  refreshNickname();
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) refreshNickname();
+  });
 
-  const getUsername = () => {
-    const value = sanitizeUsername(usernameInput.value) || generateRandomNickname();
-    safeLocalStorageSet(USERNAME_STORAGE, value);
-    return value;
-  };
+  const getUsername = () => usernameInput.value;
 
   const goCreateRoom = () => {
     const roomId = `r_${generateSecureToken(24)}`;

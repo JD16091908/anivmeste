@@ -9,7 +9,6 @@ if (window.location.pathname === '/room.html') {
   window.location.replace('/');
 }
 
-const params = new URLSearchParams(window.location.search);
 const roomId = decodeURIComponent(window.location.pathname.split('/room/')[1] || '');
 
 const SEARCH_ENDPOINTS = ['/api/kodik/search', '/api/yummy/search'];
@@ -17,39 +16,15 @@ const SELECT_ENDPOINTS = ['/api/kodik/anime/by-selection', '/api/yummy/anime/by-
 
 const USER_TIME_STALE_MS = 15000;
 const USER_KEY_STORAGE = 'anivmeste_user_key';
-const USERNAME_STORAGE = 'username';
-const MANUAL_USERNAME_STORAGE = 'saved_username_manual';
 
 const SEARCH_MIN_LENGTH = 2;
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_CLIENT_CACHE_TTL_MS = 3 * 60 * 1000;
 const SEARCH_CLIENT_CACHE_MAX = 70;
 
-const RANDOM_NICK_ADJECTIVES = [
-  'Swift', 'Silent', 'Crimson', 'Silver', 'Golden', 'Shadow', 'Lunar', 'Solar', 'Misty', 'Stormy',
-  'Frozen', 'Burning', 'Shining', 'Dark', 'Bright', 'Wild', 'Calm', 'Rapid', 'Lucky', 'Cosmic',
-  'Electric', 'Ancient', 'Hidden', 'Secret', 'Fierce', 'Gentle', 'Brave', 'Noble', 'Clever', 'Crazy',
-  'Dreamy', 'Ghostly', 'Royal', 'Tiny', 'Mega', 'Hyper', 'Epic', 'Magic', 'Cyber', 'Neon',
-  'Velvet', 'Iron', 'Crystal', 'Phantom', 'Thunder', 'Ashen', 'Scarlet', 'Emerald', 'Ivory', 'Obsidian',
-  'Azure', 'Ruby', 'Sapphire', 'Amber', 'Pearl', 'Snowy', 'Windy', 'Dizzy', 'Mellow', 'Glowing',
-  'Stealthy', 'Vivid', 'Arcane', 'Quantum', 'Pixel', 'Turbo', 'Nova', 'Stellar', 'Void', 'Night',
-  'Dawn', 'Dusk', 'Blazing', 'Chill', 'Savage', 'Elegant', 'Fearless', 'Wicked', 'Radiant', 'Hollow'
-];
-
-const RANDOM_NICK_NOUNS = [
-  'Fox', 'Wolf', 'Tiger', 'Dragon', 'Phoenix', 'Raven', 'Falcon', 'Hawk', 'Panda', 'Rabbit',
-  'Samurai', 'Ninja', 'Ronin', 'Knight', 'Wizard', 'Mage', 'Hunter', 'Rider', 'Pirate', 'Guardian',
-  'Otter', 'Bear', 'Eagle', 'Shark', 'Panther', 'Lynx', 'Crow', 'Viper', 'Leopard', 'Cobra',
-  'Kitsune', 'Tanuki', 'Yokai', 'Spirit', 'Ghost', 'Demon', 'Angel', 'Comet', 'Meteor', 'Star',
-  'Moon', 'Blade', 'Arrow', 'Storm', 'Flame', 'Frost', 'Thunder', 'Shadow', 'Spark', 'Stone',
-  'Echo', 'Whisper', 'Glitch', 'Pixel', 'Byte', 'Cipher', 'Nova', 'Orbit', 'Voyager', 'Drifter',
-  'Wanderer', 'Sage', 'Monk', 'Brawler', 'Sniper', 'Scout', 'Captain', 'King', 'Queen', 'Prince',
-  'Princess', 'Beast', 'Slayer', 'Seeker', 'Walker', 'Chaser', 'Nomad', 'Reaper', 'Sentinel', 'Alchemist'
-];
-
 const clientSearchCache = new Map();
 
-let username = resolveInitialUsername();
+let username = window.AniNick.enter(roomId);
 let isHost = false;
 let selectedAnime = null;
 let latestSearchToken = 0;
@@ -131,36 +106,6 @@ function normalizeSearchQuery(value) {
     .replace(/(^|[^\p{L}\p{N}])([xх])(?=$|[^\p{L}\p{N}])/giu, '$1 x')
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, ' ');
-}
-
-function pickRandomItem(items) {
-  if (!Array.isArray(items) || !items.length) return null;
-  return items[Math.floor(Math.random() * items.length)] || null;
-}
-
-function generateRandomNickname() {
-  const adjective = pickRandomItem(RANDOM_NICK_ADJECTIVES) || 'Guest';
-  const noun = pickRandomItem(RANDOM_NICK_NOUNS) || 'User';
-  return `${adjective} ${noun}`.slice(0, 30);
-}
-
-function resolveInitialUsername() {
-  const usernameFromQuery = sanitizeUsername(params.get('username'));
-  const savedUsername = sanitizeUsername(safeLocalStorageGet(USERNAME_STORAGE));
-  const hasManualUsername = safeLocalStorageGet(MANUAL_USERNAME_STORAGE) === '1';
-
-  if (usernameFromQuery) {
-    safeLocalStorageSet(USERNAME_STORAGE, usernameFromQuery);
-    safeLocalStorageSet(MANUAL_USERNAME_STORAGE, '1');
-    return usernameFromQuery;
-  }
-
-  if (hasManualUsername && savedUsername) return savedUsername;
-
-  const randomUsername = generateRandomNickname();
-  safeLocalStorageSet(USERNAME_STORAGE, randomUsername);
-  safeLocalStorageSet(MANUAL_USERNAME_STORAGE, '0');
-  return randomUsername;
 }
 
 function getOrCreateUserKey() {
@@ -982,8 +927,7 @@ function saveNickname() {
   const oldUsername = username;
   username = newUsername;
 
-  safeLocalStorageSet(USERNAME_STORAGE, username);
-  safeLocalStorageSet(MANUAL_USERNAME_STORAGE, '1');
+  window.AniNick.save(username);
 
   if (nicknameInput) nicknameInput.value = username;
 

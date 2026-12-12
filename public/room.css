@@ -1341,7 +1341,36 @@ body {
 #rulesText strong { color: #fcfaff; }
 #rulesContact { color: #d6b7ff; overflow-wrap: anywhere; }
 #rulesCheck:not([hidden]) { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; cursor: pointer; }
-#agreeRules { margin: 0; width: 18px; height: 18px; accent-color: #9659ec; }
+#agreeRules {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border-radius: 5px;
+  border: 1px solid #827795;
+  background: #211d32;
+  cursor: pointer;
+}
+#agreeRules:checked { background: #7761ac; border-color: #a48cda; }
+#agreeRules:checked::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid white;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+#agreeRules:focus-visible { outline: 1px solid #b8a7dd; outline-offset: 2px; }
+@media (forced-colors: active) {
+  #agreeRules { appearance: auto; }
+  #agreeRules:checked::after { display: none; }
+}
 .rules-actions { display: flex; gap: 10px; }
 #chatConsent button {
   flex: auto;
