@@ -1292,32 +1292,77 @@ body {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.room-page .chat-block-header { flex-wrap: wrap; gap: 6px; }
+#openRules {
+  font: 700 12px var(--site-font);
+  color: #d3bcff;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 9px 3px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#openRules:hover { color: white; }
 #chatConsent {
   box-sizing: border-box;
-  width: min(420px, 92vw);
-  max-height: 88dvh;
-  overflow: auto;
+  width: min(540px, 94vw);
+  max-height: 90vh;
+  max-height: 90dvh;
   margin: auto;
-  padding: 22px;
-  border: 1px solid #495a86;
-  border-radius: 18px;
-  background: #141e34;
-  color: #edf2ff;
-  line-height: 1.5;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #554572;
+  border-radius: 22px;
+  color: #f7f3ff;
+  line-height: 1.55;
+  font-size: 14px;
+  box-shadow: 0 24px 80px #04030bb0;
 }
-#chatConsent::backdrop { background: rgb(3 8 20 / 78%); }
-#chatConsent h2 { font-size: 20px; margin: 0 0 12px; }
-#chatConsent summary { cursor: pointer; color: #b5c5ff; text-decoration: underline; }
-#chatConsent ul { padding-left: 20px; }
-#chatConsent > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+#chatConsent[open] { display: flex; flex-direction: column; }
+#chatConsent::backdrop { background: #070512cb; backdrop-filter: blur(5px); }
+#chatConsent header, #chatConsent footer { flex: none; padding: 16px 22px; }
+#chatConsent h2 { margin: 0; font-size: 21px; }
+#rulesIntro { margin: 5px 0 0; color: #c3bbd5; font-size: 13px; }
+#rulesText {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 84px;
+  background: #131022;
+  padding: 16px 22px;
+  color: #d6cfe6;
+  scrollbar-color: #79649e transparent;
+  scrollbar-width: thin;
+  outline-offset: -3px;
+}
+#rulesText ol { padding-left: 21px; margin: 0; }
+#rulesText li + li { margin-top: 12px; }
+#rulesText li::marker { color: #c49aff; font-weight: 800; }
+#rulesText strong { color: #fcfaff; }
+#rulesContact { color: #d6b7ff; overflow-wrap: anywhere; }
+#rulesCheck:not([hidden]) { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; cursor: pointer; }
+#agreeRules { margin: 0; width: 18px; height: 18px; accent-color: #9659ec; }
+.rules-actions { display: flex; gap: 10px; }
 #chatConsent button {
   flex: auto;
-  background: #293858;
+  background: #352e49;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   color: white;
-  padding: 12px;
+  padding: 10px;
   min-height: 44px;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
 }
-#chatConsent #acceptRules { background: #5356ce; }
+#chatConsent #acceptRules { background: #834bd7; }
+#chatConsent button:disabled { opacity: .48; cursor: default; }
+@media (max-width: 440px), (max-height: 500px) {
+  #chatConsent header, #chatConsent footer, #rulesText { padding: 10px 14px; }
+  #chatConsent h2 { font-size: 18px; }
+  #chatConsent button { font-size: 13px; padding: 8px; }
+}
+@media (max-height: 380px) {
+  #rulesIntro { display: none; }
+}
+#rulesText:focus-visible { outline: 1px solid #735995; outline-offset: -1px; }

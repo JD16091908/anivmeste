@@ -1258,6 +1258,18 @@ function bindPlayerEvents() {
   }, 1200);
 }
 
+const rulesDialog = document.getElementById('chatConsent');
+const rulesVersion = Number(rulesDialog.dataset.version);
+const consentKey = 'anivmeste_chat_rules_v' + rulesVersion + '_' + userKey;
+let rulesAccepted = safeLocalStorageGet(consentKey) === 'yes';
+let rulesCompatible = solo;
+
+function confirmRules() {
+  if (rulesAccepted && synced && rulesCompatible && !solo) {
+    socket.emit('accept-chat-rules', { roomId, rulesVersion });
+  }
+}
+
 function bindSocketEvents() {
   if (solo) {
     isHost = true;
@@ -1270,7 +1282,12 @@ function bindSocketEvents() {
     statusLine.textContent = 'Соединение потеряно';
   });
   socket.on('join-error', ({ message }) => sys(message));
-  socket.on('sync-state', state => receive(state, true));
+  socket.on('sync-state', state => {
+    receive(state, true);
+    rulesCompatible = state.rulesVersion === rulesVersion;
+    if (!rulesCompatible) sys('Правила чата изменились. Обновите страницу для отправки сообщений.');
+    confirmRules();
+  });
   socket.on('room-state', state => receive(state));
   socket.on('room-users', renderUsers);
 
@@ -1380,23 +1397,52 @@ function bindUiEvents() {
     });
   }
 
-  const dialog = document.getElementById('chatConsent');
-  const consentKey = 'anivmeste_chat_rules_v1_' + userKey;
-  let accepted = safeLocalStorageGet(consentKey) === 'yes';
-  document.getElementById('acceptRules').onclick = () => {
-    accepted = true;
+  const check = document.getElementById('agreeRules');
+  const accept = document.getElementById('acceptRules');
+  const cancel = document.getElementById('cancelRules');
+  const rulesText = document.getElementById('rulesText');
+  const contact = document.getElementById('rulesContact');
+  const email = CONFIG.contacts?.email;
+  if (email) {
+    contact.href = 'mailto:' + email;
+    contact.textContent = email;
+    contact.hidden = false;
+  }
+  let pendingSend = false;
+  function showRules(sendAfter) {
+    if (rulesDialog.open) return;
+    pendingSend = sendAfter;
+    check.checked = false;
+    accept.disabled = true;
+    accept.hidden = rulesAccepted;
+    document.getElementById('rulesCheck').hidden = rulesAccepted;
+    cancel.textContent = rulesAccepted ? 'Закрыть' : 'Отмена';
+    accept.textContent = sendAfter ? 'Принять и отправить' : 'Принять';
+    rulesDialog.showModal();
+    rulesText.scrollTop = 0;
+    rulesText.focus({ preventScroll: true });
+  }
+  document.getElementById('openRules').onclick = () => showRules(false);
+  check.onchange = () => { accept.disabled = !check.checked; };
+  cancel.onclick = () => rulesDialog.close();
+  accept.onclick = () => {
+    if (!rulesDialog.open || !check.checked || rulesAccepted) return;
+    rulesAccepted = true;
     safeLocalStorageSet(consentKey, 'yes');
-    dialog.close();
-    sendBtn.click();
+    confirmRules();
+    rulesDialog.close();
+    if (pendingSend) sendBtn.click();
   };
-  document.getElementById('cancelRules').onclick = () => dialog.close();
-  dialog.addEventListener('close', () => chatInput.focus());
   if (sendBtn && chatInput) {
     sendBtn.addEventListener('click', () => {
       const message = chatInput.value.trim();
       if (!message) return;
-      if (!accepted) {
-        dialog.showModal();
+      if (!rulesCompatible && synced) {
+        sys('Обновите страницу, чтобы принять актуальные правила чата.');
+        return;
+      }
+      if (!rulesAccepted) {
+        showRules(true);
         return;
       }
       if (!solo && !synced) return;
@@ -1406,7 +1452,7 @@ function bindUiEvents() {
 
       if (roomId !== 'solo') {
         socket.emit('chat-message', {
-          rulesVersion: 1,
+          rulesVersion,
           roomId,
           username,
           message
@@ -1425,7 +1471,7 @@ function bindUiEvents() {
     });
 
     chatInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') sendBtn.click();
+      if (event.key === 'Enter' && !event.isComposing && !event.repeat) sendBtn.click();
     });
   }
 

@@ -216,10 +216,15 @@ function chatStyleFor(room, key) {
   return slot;
 }
 
+const CHAT_RULES_VERSION = 2;
+
 function registerRoomSockets(io) {
   io.on('connection', socket => {
     let id, key, room;
-    const sync = () => socket.emit('sync-state', { ...snapshot(room), isHost: key === room.hostKey });
+    let acceptedRules = false;
+    const sync = () => socket.emit('sync-state', {
+      ...snapshot(room), isHost: key === room.hostKey, rulesVersion: CHAT_RULES_VERSION
+    });
 
     socket.on('join-room', data => {
       if (room || !data) return;
@@ -308,9 +313,12 @@ function registerRoomSockets(io) {
         setAd(io, id, room, key, data.inAdvertisement);
       }
     });
+    listen('accept-chat-rules', data => {
+      acceptedRules = data.rulesVersion === CHAT_RULES_VERSION;
+    });
     listen('chat-message', (data, user) => {
       const message = String(data.message || '').trim().slice(0, 300);
-      if (!message || data.rulesVersion !== 1) return;
+      if (!message || !acceptedRules || data.rulesVersion !== CHAT_RULES_VERSION) return;
       const entry = {
         username: user.username, message, chatStyle: user.chatStyle,
         time: new Date().toLocaleTimeString('ru-RU', {

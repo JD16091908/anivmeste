@@ -14,7 +14,7 @@
   <meta name="robots" content="noindex,nofollow,noarchive" />
   <link rel="canonical" href="https://anivmeste.ru/" />
 
-  <link rel="stylesheet" href="/room.css?v=cats1" />
+  <link rel="stylesheet" href="/room.css?v=rules2" />
   <link rel="stylesheet" href="/room-polish.css?v=sync2" />
   <link rel="stylesheet" href="/room-mobile-fix.css" />
   <link rel="stylesheet" href="/overlay-patch.css" />
@@ -120,6 +120,7 @@
       <div class="chat-block block">
         <div class="chat-block-header">
           <h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 18l-5 3V8a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5ZM8 9h8M8 13h5"/></svg> Чат</h2>
+          <button id="openRules" type="button" aria-haspopup="dialog" aria-controls="chatConsent">Правила</button>
           <button
             id="toggleUsersPanelBtn"
             class="small-btn chat-users-toggle-btn"
@@ -241,27 +242,39 @@
   </div>
 </div>
 
-<dialog id="chatConsent" aria-labelledby="rulesHeading">
-  <h2 id="rulesHeading">Перед первым сообщением</h2>
-  <p>Чтобы написать в чат, примите правила общения.</p>
-  <details>
-    <summary>Правила чата</summary>
-    <ul>
-      <li>Общайтесь уважительно, без оскорблений и угроз.</li>
-      <li>Не отправляйте спам и рекламу.</li>
-      <li>Предупреждайте о спойлерах заранее.</li>
-      <li>Не публикуйте чужие личные данные.</li>
-    </ul>
-  </details>
-  <div>
-    <button id="cancelRules" type="button">Отмена</button>
-    <button id="acceptRules" type="button">Принять и отправить</button>
-  </div>
+<dialog id="chatConsent" aria-labelledby="rulesHeading" aria-describedby="rulesIntro" data-version="2">
+  <header>
+    <h2 id="rulesHeading">Правила чата AniVmeste</h2>
+    <p id="rulesIntro">Правила действуют во всех комнатах, в том числе в никах и ссылках.</p>
+  </header>
+  <section id="rulesText" tabindex="0" aria-label="Список правил">
+    <ol>
+      <li><strong>Уважайте друг друга.</strong> Обсуждайте аниме без оскорблений, угроз, травли, унижения и призывов к ненависти. Прекратите общение, если вас об этом попросили.</li>
+      <li><strong>Берегите личные данные.</strong> Не публикуйте адреса, телефоны, пароли, коды доступа или данные карт. Не передавайте чужие фото и переписку без разрешения.</li>
+      <li><strong>Не допускайте домогательств.</strong> Запрещены сексуальные предложения, просьбы об интимных фото, шантаж и любые попытки сексуальной эксплуатации несовершеннолетних.</li>
+      <li><strong>Без шокирующих материалов.</strong> Не отправляйте порнографию, сцены реального насилия, призывы к самоповреждению или опасным действиям, в том числе по ссылкам.</li>
+      <li><strong>Не обманывайте участников.</strong> Не выдавайте себя за администрацию или других зрителей. Не рассылайте вредоносные файлы, фальшивые розыгрыши и ссылки для кражи данных.</li>
+      <li><strong>Без рекламы и спама.</strong> Не публикуйте рекламные и реферальные ссылки, не повторяйте сообщения и не заполняйте чат однотипными символами.</li>
+      <li><strong>Договаривайтесь о спойлерах.</strong> Прежде чем раскрыть сюжет следующих серий или манги, спросите остальных и дождитесь согласия.</li>
+      <li><strong>Не мешайте просмотру.</strong> Согласуйте с другими смену серии, озвучки и перемотку. Не срывайте просмотр намеренно и не распространяйте приглашение без согласия хоста.</li>
+      <li><strong>Уважайте права авторов.</strong> Не распространяйте чужие материалы без необходимых прав и не публикуйте ссылки на незаконный контент.</li>
+    </ol>
+    <p><strong>Если правила нарушают</strong></p>
+    <p>При необходимости выйдите из комнаты. Чтобы сообщить о нарушении, укажите ник, дату, время и кратко опишите ситуацию. Не пересылайте запрещённые материалы и личные данные.</p>
+    <a id="rulesContact" hidden></a>
+  </section>
+  <footer>
+    <label id="rulesCheck"><input type="checkbox" id="agreeRules"> Я принимаю правила чата</label>
+    <div class="rules-actions">
+      <button id="cancelRules" type="button">Отмена</button>
+      <button id="acceptRules" type="button" disabled>Принять и отправить</button>
+    </div>
+  </footer>
 </dialog>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/chat.js?v=cats1"></script>
 <script src="/player.js?v=sync2"></script>
-<script src="/room.js?v=cats1"></script>
+<script src="/room.js?v=rules2"></script>
 
 </body>
 </html>
