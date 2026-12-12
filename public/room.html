@@ -14,11 +14,11 @@
   <meta name="robots" content="noindex,nofollow,noarchive" />
   <link rel="canonical" href="https://anivmeste.ru/" />
 
-  <link rel="stylesheet" href="/room.css?v=sync2" />
+  <link rel="stylesheet" href="/room.css?v=people1" />
   <link rel="stylesheet" href="/room-polish.css?v=sync2" />
   <link rel="stylesheet" href="/room-mobile-fix.css" />
   <link rel="stylesheet" href="/overlay-patch.css" />
-  <link rel="stylesheet" href="/room-ui-fix.css?v=brand1" />
+  <link rel="stylesheet" href="/room-ui-fix.css?v=people1" />
 
 
   <script src="/config.js"></script>
@@ -45,7 +45,7 @@
     </div>
 
     <div class="top-actions">
-      <span id="hostBadge" class="host-badge">👀 Зритель</span>
+      <span id="hostBadge" class="host-badge"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg> Зритель</span>
       <button id="cinemaModeBtn" class="small-btn" type="button" title="Режим кинотеатра">
         <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 20 12 6 20Z"/></svg> Кино
       </button>
@@ -119,7 +119,7 @@
 
       <div class="chat-block block">
         <div class="chat-block-header">
-          <h2>💬 Чат</h2>
+          <h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 18l-5 3V8a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5ZM8 9h8M8 13h5"/></svg> Чат</h2>
           <button
             id="toggleUsersPanelBtn"
             class="small-btn chat-users-toggle-btn"
@@ -128,19 +128,12 @@
             aria-controls="usersDropdownPanel"
             title="Показать список участников"
           >
-            👥 Участники
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2c0-6 14-6 14 0v2M17 5a4 4 0 0 1 0 7M19 15q4 1 3 6"/></svg> Участники <span id="viewerCount">0</span>
           </button>
         </div>
 
         <div id="usersDropdownPanel" class="users-dropdown-panel">
-          <div class="users-dropdown-head">
-            <div class="users-dropdown-title">👀 Зрители</div>
-            <div class="users-dropdown-subtitle">Участники комнаты и их прогресс</div>
-          </div>
-
-          <div id="usersList" class="users-list">
-            <div class="empty-state">Пока никого нет</div>
-          </div>
+          <div id="usersList" class="users-list" role="list" aria-label="Зрители и время просмотра" tabindex="0"></div>
         </div>
 
         <div id="chatMessages" class="chat-messages"></div>
@@ -219,9 +212,9 @@
         padding: 4px;
       "
       title="Закрыть"
-    >✕</button>
+    ><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
 
-    <div style="font-size: 40px; margin-bottom: 12px;">❤️</div>
+    <div style="font-size: 40px; margin-bottom: 12px;"><svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21 3 12C-3 5 6-1 12 6 18-1 27 5 21 12Z"/></svg></div>
     <h2 style="margin: 0 0 10px; font-size: 22px; font-weight: 800; color: #fff;">
       Поддержать проект
     </h2>
@@ -235,7 +228,7 @@
         target="_blank"
         rel="noopener noreferrer nofollow"
         class="room-support-link room-support-link-boosty"
-      >☕ Boosty</a>
+      >Boosty</a>
 
       <a
         id="roomSupportDonationAlertsLink"
@@ -243,7 +236,7 @@
         target="_blank"
         rel="noopener noreferrer nofollow"
         class="room-support-link room-support-link-da"
-      >🎁 DonationAlerts</a>
+      >DonationAlerts</a>
     </div>
   </div>
 </div>
@@ -268,7 +261,7 @@
 <script src="/socket.io/socket.io.js"></script>
 <script src="/chat.js"></script>
 <script src="/player.js?v=sync2"></script>
-<script src="/room.js?v=sync2"></script>
+<script src="/room.js?v=people1"></script>
 
 </body>
 </html>

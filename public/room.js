@@ -467,6 +467,9 @@ function findDefaultContext(videos) {
   };
 }
 
+const hostIcon = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l5 4 4-7 4 7 5-4-2 11H5ZM6 21h12"/></svg>';
+const viewerIcon = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>';
+
 function updateControlState() {
   const disabled = !canControl() || !!currentState.adUsersCount;
 
@@ -484,7 +487,9 @@ function updateControlState() {
   }
 
   if (hostBadge) {
-    hostBadge.textContent = canControl() ? '👑 Хост' : '👀 Зритель';
+    hostBadge.classList.toggle('is-host', canControl() && !solo);
+    hostBadge.innerHTML = solo ? viewerIcon + ' Соло' :
+      canControl() ? hostIcon + ' Хост' : viewerIcon + ' Зритель';
   }
 
   animeList?.querySelectorAll('button').forEach((button) => {
@@ -552,6 +557,10 @@ function setUsersPanelOpen(nextOpen) {
   if (!usersDropdownPanel || !toggleUsersPanelBtn) return;
 
   isUsersPanelOpen = !!nextOpen;
+  usersDropdownPanel.inert = !isUsersPanelOpen;
+  toggleUsersPanelBtn.hidden = solo;
+  toggleUsersPanelBtn.title = isUsersPanelOpen ? 'Скрыть участников' : 'Показать участников';
+  if (isUsersPanelOpen) renderUsers();
   usersDropdownPanel.classList.toggle('is-open', isUsersPanelOpen);
   toggleUsersPanelBtn.setAttribute('aria-expanded', String(isUsersPanelOpen));
 }
@@ -988,69 +997,50 @@ function saveNickname() {
   }
 }
 
-function getDisplayedUserTime(user) {
-  const safeCurrentTime = Number(user?.currentTime);
-  const hasTime = Number.isFinite(safeCurrentTime) && safeCurrentTime >= 0;
-  const baseTime = hasTime ? safeCurrentTime : 0;
-  const paused = !!user?.playbackPaused;
-  const updatedAt = Number(user?.timeUpdatedAt || 0);
-
-  if (paused || !updatedAt) return baseTime;
-
-  const elapsed = Math.max(0, (Date.now() - updatedAt) / 1000);
-  return baseTime + elapsed;
-}
+const watchStates = {
+  playing: ['Смотрит', 'M7 4l12 8-12 8Z'],
+  paused: ['На паузе', 'M8 5v14M16 5v14'],
+  ad: ['Реклама', 'M3 5h18v14H3ZM7 9h10M7 13h6'],
+  stale: ['Нет данных', 'M12 4v9M12 18v1'],
+  waiting: ['Ожидает', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2']
+};
 
 function renderUsers(users) {
-  if (!usersList) return;
-
+  if (!usersList || solo) return;
   if (Array.isArray(users)) {
-    latestRoomUsers = users.map((user) => ({ ...user }));
+    latestRoomUsers = users.slice().sort((a, b) => Number(b.isHost) - Number(a.isHost));
+    document.getElementById('viewerCount').textContent = latestRoomUsers.length;
   }
+  if (!isUsersPanelOpen) return;
 
-  if (!Array.isArray(latestRoomUsers) || latestRoomUsers.length === 0) {
-    usersList.innerHTML = `<div class="empty-state">Зрителей пока нет</div>`;
-    return;
+  const now = Date.now();
+  const html = latestRoomUsers.map(user => {
+    const age = Math.max(0, now - Number(user.timeUpdatedAt || 0));
+    const state = user.inAdvertisement ? 'ad'
+      : !currentState.embedUrl ? 'waiting'
+      : age > USER_TIME_STALE_MS ? 'stale'
+      : user.playbackPaused ? 'paused' : 'playing';
+    const [label, path] = watchStates[state];
+    const elapsed = state === 'playing' ? age / 1000 : 0;
+    const time = state === 'waiting' ? '00:00' : formatWatchTime(Number(user.currentTime || 0) + elapsed);
+    const name = escapeHtml(String(user.username || 'Гость'));
+    return `<div class="watch-row" role="listitem">
+      <div class="watch-name">${user.isHost ? `<span class="watch-host" title="Хост" role="img" aria-label="Хост">${hostIcon}</span>` : ''}<bdi>${name}</bdi></div>
+      <span class="watch-status ${state}">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>${label}
+      </span>
+      <span class="watch-time">${time}</span>
+    </div>`;
+  }).join('') || '<div class="empty-state">Зрителей пока нет</div>';
+  if (html !== lastViewerMarkup) {
+    const scroll = usersList.scrollTop;
+    usersList.innerHTML = html;
+    usersList.scrollTop = scroll;
+    lastViewerMarkup = html;
   }
-
-  usersList.innerHTML = latestRoomUsers.map((user) => {
-    const displayTime = getDisplayedUserTime(user);
-    const timeText = formatWatchTime(displayTime);
-    const lastUpdateAt = Number(user?.timeUpdatedAt || 0);
-    const isFresh = lastUpdateAt > 0 && (Date.now() - lastUpdateAt) <= USER_TIME_STALE_MS;
-    const isLive = !user?.playbackPaused && isFresh && !user?.inAdvertisement;
-    const userName = String(user?.username || 'Гость').trim() || 'Гость';
-    const avatarLetter = userName.charAt(0).toUpperCase();
-
-    return `
-      <div class="user-item ${user.isHost ? 'is-host' : ''}">
-        <div class="user-avatar" aria-hidden="true">${escapeHtml(avatarLetter)}</div>
-
-        <div class="user-content">
-          <div class="user-main">
-            <div class="user-identity">
-              <span class="user-name">${escapeHtml(userName)}</span>
-              ${user.isHost
-                ? `<span class="host-label">Хост</span>`
-                : `<span class="viewer-label">Зритель</span>`}
-            </div>
-
-            <div
-              class="user-time ${isLive ? 'is-live' : 'is-paused'}"
-              title="${isLive ? 'Сейчас смотрит' : 'На паузе'}"
-            >${escapeHtml(timeText)}</div>
-          </div>
-
-          <div class="user-subline">
-            <span class="user-watch-state ${isLive ? 'is-live' : 'is-paused'}">
-              ${user.inAdvertisement ? 'Реклама' : isLive ? 'Смотрит сейчас' : 'На паузе'}
-            </span>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
 }
+
+let lastViewerMarkup = '';
 
 function startUsersRenderTicker() {
   if (usersRenderTicker) clearInterval(usersRenderTicker);
@@ -1186,6 +1176,7 @@ function receive(state, initial = false) {
   const internal = pendingSelection && state.embedUrl === pendingSelection.embedUrl && !initial;
   const wasLocked = currentState.adUsersCount > 0;
   currentState = state;
+  if (changed || initial) renderUsers();
   receivedAt = performance.now();
   if (initial) {
     isHost = state.isHost;
