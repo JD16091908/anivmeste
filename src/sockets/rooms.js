@@ -1,3 +1,4 @@
+const { isKodikOrigin } = require('../services/kodik');
 const rooms = new Map();
 // roomId -> {
 //   users: Map(userKey -> user),
@@ -65,7 +66,7 @@ function scheduleRoomCleanup(roomId, room) {
     if (currentRoom.users.size > 0) return;
 
     rooms.delete(roomId);
-  }, ROOM_EMPTY_TTL_MS);
+  }, ROOM_EMPTY_TTL_MS).unref();
 }
 
 function getRoom(roomId) {
@@ -75,6 +76,9 @@ function getRoom(roomId) {
     rooms.set(safeRoomId, {
       users: new Map(),
       hostKey: null,
+      version: 0,
+      barrier: 0,
+      media: 0,
       state: createEmptyState(),
       cleanupTimer: null,
       createdAt: Date.now(),
@@ -130,7 +134,6 @@ function buildUsersList(room) {
 
   return [...room.users.values()].map((user) => ({
     username: user.username,
-    userKey: user.userKey,
     isHost: user.userKey === room.hostKey,
     hostIsOnline,
     currentTime: normalizeTime(user.currentTime, 0),
@@ -144,348 +147,162 @@ function emitUsers(io, roomId, room) {
   io.to(roomId).emit('room-users', buildUsersList(room));
 }
 
-function emitSyncToSocket(socket, room, userKey) {
-  socket.emit('sync-state', {
+function snapshot(room) {
+  return {
     ...room.state,
+    media: room.media,
+    version: room.version,
     playback: getEffectivePlayback(room.state.playback),
-    isHost: room.hostKey === userKey,
-    hostKey: room.hostKey,
-    hostIsOnline: room.hostKey ? room.users.has(room.hostKey) : false,
-    adLock: room.adUsers.size > 0,
-    adUsersCount: room.adUsers.size
-  });
+    adUsersCount: room.adUsers.size,
+    hostIsOnline: room.users.has(room.hostKey)
+  };
 }
 
-function emitHostStatusToSocket(socket, room, userKey) {
-  if (room.hostKey !== userKey) return;
-  socket.emit('you-are-host');
+function publish(io, id, room, reason) {
+  room.version++;
+  if (reason === 'ads' || reason === 'video') room.barrier = room.version;
+  io.to(id).emit('room-state', { ...snapshot(room), reason });
 }
 
-function setInitialHostIfNeeded(room, userKey) {
-  if (room.hostKey) return;
-
-  room.hostKey = userKey;
-  room.lastHostSeenAt = Date.now();
-}
-
-function isCurrentSocketUser(room, userKey, socketId) {
-  const user = room.users.get(userKey);
-  return !!user && user.socketId === socketId;
-}
-
-function emitPlaybackToRoom(io, roomId, room, action) {
-  const playback = getEffectivePlayback(room.state.playback);
-
-  io.to(roomId).emit('player-control', {
-    action,
-    currentTime: playback.currentTime,
-    paused: playback.paused,
-    updatedAt: playback.updatedAt,
-    hostKey: room.hostKey
-  });
-}
-
-function handleAdvertisementState(io, roomId, room, userKey, inAdvertisement) {
-  if (inAdvertisement) {
-    if (!room.adUsers.has(userKey)) {
-      room.adUsers.add(userKey);
+function setAd(io, id, room, key, active) {
+  if (room.adUsers.has(key) === active) return;
+  if (active) {
+    if (!room.adUsers.size) {
+      room.resumeAfterAds = !room.state.playback.paused;
+      setRoomPlayback(room, { paused: true });
     }
-
-    const playback = getEffectivePlayback(room.state.playback);
-
-    if (!playback.paused) {
-      room.resumeAfterAds = true;
-      setRoomPlayback(room, {
-        paused: true,
-        currentTime: playback.currentTime
-      });
+    room.adUsers.add(key);
+  } else {
+    room.adUsers.delete(key);
+    if (!room.adUsers.size) {
+      setRoomPlayback(room, { paused: !room.resumeAfterAds });
+      room.resumeAfterAds = false;
     }
-
-    io.to(roomId).emit('room-ad-lock', {
-      active: true,
-      adUsersCount: room.adUsers.size,
-      playback: getEffectivePlayback(room.state.playback)
-    });
-
-    emitPlaybackToRoom(io, roomId, room, 'pause');
-    emitUsers(io, roomId, room);
-    return;
   }
+  publish(io, id, room, 'ads');
+  emitUsers(io, id, room);
+}
 
-  if (room.adUsers.has(userKey)) {
-    room.adUsers.delete(userKey);
+function safeEmbed(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value.startsWith('//') ? 'https:' + value : value);
+    const allowed = (process.env.KODIK_EMBED_HOSTS || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+        !(isKodikOrigin(url.origin) || allowed.includes(url.hostname))) return null;
+    return url.href;
+  } catch {
+    return null;
   }
-
-  if (room.adUsers.size > 0) {
-    io.to(roomId).emit('room-ad-lock', {
-      active: true,
-      adUsersCount: room.adUsers.size,
-      playback: getEffectivePlayback(room.state.playback)
-    });
-
-    emitUsers(io, roomId, room);
-    return;
-  }
-
-  const shouldResume = room.resumeAfterAds;
-  room.resumeAfterAds = false;
-
-  io.to(roomId).emit('room-ad-lock', {
-    active: false,
-    adUsersCount: 0,
-    playback: getEffectivePlayback(room.state.playback)
-  });
-
-  if (shouldResume) {
-    const playback = getEffectivePlayback(room.state.playback);
-
-    setRoomPlayback(room, {
-      paused: false,
-      currentTime: playback.currentTime
-    });
-
-    emitPlaybackToRoom(io, roomId, room, 'play');
-  }
-
-  emitUsers(io, roomId, room);
 }
 
 function registerRoomSockets(io) {
-  io.on('connection', (socket) => {
-    let currentRoomId = null;
-    let currentUserKey = null;
+  io.on('connection', socket => {
+    let id, key, room;
+    const sync = () => socket.emit('sync-state', { ...snapshot(room), isHost: key === room.hostKey });
 
-    socket.on('join-room', ({ roomId, username, userKey }) => {
-      const safeRoomId = sanitizeRoomId(roomId);
-      const safeUserKey = sanitizeUserKey(userKey);
-
-      if (!safeRoomId || !safeUserKey) return;
-
-      currentRoomId = safeRoomId;
-      currentUserKey = safeUserKey;
-
-      const room = getRoom(safeRoomId);
-      const existingUser = room.users.get(safeUserKey);
-
-      if (existingUser?.socketId && existingUser.socketId !== socket.id) {
-        const oldSocket = io.sockets.sockets.get(existingUser.socketId);
-        if (oldSocket) oldSocket.disconnect(true);
-      }
-
-      socket.join(safeRoomId);
-
-      room.users.set(safeUserKey, {
-        userKey: safeUserKey,
-        username: sanitizeUsername(username),
-        socketId: socket.id,
-        currentTime: normalizeTime(existingUser?.currentTime, 0),
-        paused: existingUser?.paused ?? true,
-        timeUpdatedAt: existingUser?.timeUpdatedAt || Date.now()
+    socket.on('join-room', data => {
+      if (room || !data) return;
+      id = sanitizeRoomId(data.roomId);
+      if (id !== data.roomId) return socket.emit('join-error', { message: 'Некорректное имя комнаты' });
+      key = sanitizeUserKey(data.userKey);
+      if (!id || !key) return;
+      room = getRoom(id);
+      const old = room.users.get(key);
+      if (old) io.sockets.sockets.get(old.socketId)?.disconnect(true);
+      clearRoomCleanup(room);
+      socket.join(id);
+      room.users.set(key, {
+        socketId: socket.id, userKey: key, username: sanitizeUsername(data.username),
+        currentTime: 0, paused: true, timeUpdatedAt: Date.now()
       });
-
-      setInitialHostIfNeeded(room, safeUserKey);
-
-      if (room.hostKey === safeUserKey) {
-        room.lastHostSeenAt = Date.now();
-      }
-
-      emitHostStatusToSocket(socket, room, safeUserKey);
-      emitSyncToSocket(socket, room, safeUserKey);
-      emitUsers(io, safeRoomId, room);
+      room.hostKey ||= key;
+      if (key === room.hostKey) room.lastHostSeenAt = Date.now();
+      sync();
+      emitUsers(io, id, room);
     });
 
-    socket.on('change-username', ({ roomId, username }) => {
-      const safeRoomId = sanitizeRoomId(roomId);
-      if (!safeRoomId || !currentUserKey) return;
+    function listen(event, handler) {
+      socket.on(event, data => {
+        if (!room || data?.roomId !== id) return;
+        const user = room.users.get(key);
+        if (user?.socketId === socket.id) handler(data, user);
+      });
+    }
 
-      const room = getRoom(safeRoomId);
-      if (!isCurrentSocketUser(room, currentUserKey, socket.id)) return;
-
-      const user = room.users.get(currentUserKey);
-      user.username = sanitizeUsername(username);
-
-      emitUsers(io, safeRoomId, room);
+    listen('request-sync', sync);
+    listen('change-username', (data, user) => {
+      user.username = sanitizeUsername(data.username);
+      emitUsers(io, id, room);
     });
-
-    socket.on('update-user-time', ({ roomId, currentTime, paused }) => {
-      const safeRoomId = sanitizeRoomId(roomId);
-      if (!safeRoomId || !currentUserKey) return;
-
-      const room = getRoom(safeRoomId);
-      if (!isCurrentSocketUser(room, currentUserKey, socket.id)) return;
-
-      const user = room.users.get(currentUserKey);
-
-      user.currentTime = normalizeTime(currentTime, user.currentTime || 0);
-      user.paused = !!paused;
+    listen('update-user-time', (data, user) => {
+      if (data.media !== room.media) return;
+      user.currentTime = normalizeTime(data.currentTime, user.currentTime);
+      user.paused = !!data.paused;
       user.timeUpdatedAt = Date.now();
-
-      emitUsers(io, safeRoomId, room);
+      emitUsers(io, id, room);
     });
 
-    socket.on('change-video', (data = {}) => {
-      const safeRoomId = sanitizeRoomId(data.roomId);
-      if (!safeRoomId || !currentUserKey) return;
-
-      const room = getRoom(safeRoomId);
-      if (!isCurrentSocketUser(room, currentUserKey, socket.id)) return;
-      if (room.hostKey !== currentUserKey) return;
-
+    listen('change-video', data => {
+      if (key !== room.hostKey) return;
+      if (data.media !== room.media || room.adUsers.size) return sync();
+      const embedUrl = safeEmbed(data.embedUrl);
+      if (!embedUrl) {
+        socket.emit('join-error', { message: 'Адрес плеера не разрешён сервером.' });
+        return sync();
+      }
+      const label = v => String(v ?? '').slice(0, 250);
+      const keepTime = data.keepTime === true && room.state.embedUrl;
+      const previous = getEffectivePlayback(room.state.playback);
       room.lastHostSeenAt = Date.now();
-      room.adUsers.clear();
-      room.resumeAfterAds = false;
-
+      room.media++;
       room.state = {
-        animeId: data.animeId ?? null,
-        animeUrl: data.animeUrl ?? null,
-        episodeNumber: data.episodeNumber ?? null,
-        embedUrl: data.embedUrl ?? null,
-        title: data.title ?? null,
-        playback: EMPTY_PLAYBACK()
+        animeId: label(data.animeId), animeUrl: label(data.animeUrl),
+        embedUrl, title: label(data.title), translationId: label(data.translationId),
+        translationTitle: label(data.translationTitle),
+        episodeNumber: Number(data.episodeNumber) || 1, season: Number(data.season) || 1,
+        lastHostCommand: 'change-video', lastHostAt: room.lastHostSeenAt,
+        playback: keepTime ? previous : { ...EMPTY_PLAYBACK(), paused: data.playing !== true }
       };
-
-      io.to(safeRoomId).emit('video-changed', {
-        ...room.state,
-        hostKey: room.hostKey,
-        hostIsOnline: true,
-        adLock: false,
-        adUsersCount: 0
-      });
-
-      emitUsers(io, safeRoomId, room);
+      publish(io, id, room, 'video');
+      emitUsers(io, id, room);
     });
 
-    socket.on('player-control', (data = {}) => {
-      const safeRoomId = sanitizeRoomId(data.roomId);
-      if (!safeRoomId || !currentUserKey) return;
-
-      const room = getRoom(safeRoomId);
-      if (!isCurrentSocketUser(room, currentUserKey, socket.id)) return;
-      if (room.hostKey !== currentUserKey) return;
-
-      room.lastHostSeenAt = Date.now();
-
-      const currentPlayback = getEffectivePlayback(room.state.playback);
-      const currentTime = typeof data.currentTime === 'number' && !Number.isNaN(data.currentTime)
-        ? normalizeTime(data.currentTime, currentPlayback.currentTime)
-        : currentPlayback.currentTime;
-
-      if (room.adUsers.size > 0 && data.action === 'play') {
-        room.resumeAfterAds = true;
-
-        const playback = setRoomPlayback(room, {
-          paused: true,
-          currentTime
-        });
-
-        io.to(safeRoomId).emit('room-ad-lock', {
-          active: true,
-          adUsersCount: room.adUsers.size,
-          playback
-        });
-
-        emitPlaybackToRoom(io, safeRoomId, room, 'pause');
-        return;
+    listen('player-control', data => {
+      if (key !== room.hostKey || data.media !== room.media || !room.state.embedUrl ||
+          !['play', 'pause', 'seek', 'tick'].includes(data.action) ||
+          !Number.isFinite(data.currentTime) || data.currentTime < 0 ||
+          data.version < room.barrier || !Number.isInteger(data.version) || data.version > room.version) return;
+      if (room.adUsers.size) return;
+      room.lastHostSeenAt = room.state.lastHostAt = Date.now();
+      if (data.action !== 'tick') room.state.lastHostCommand = data.action;
+      setRoomPlayback(room, {
+        currentTime: data.currentTime,
+        paused: data.action === 'pause' || (data.action !== 'play' && room.state.playback.paused)
+      });
+      publish(io, id, room, data.action);
+    });
+    listen('viewer-ad-state', data => {
+      if (data.media === room.media && room.state.embedUrl && typeof data.inAdvertisement === 'boolean') {
+        setAd(io, id, room, key, data.inAdvertisement);
       }
-
-      let paused = currentPlayback.paused;
-
-      if (data.action === 'play') paused = false;
-      if (data.action === 'pause') paused = true;
-      if (typeof data.paused === 'boolean') paused = data.paused;
-
-      const playback = setRoomPlayback(room, {
-        paused,
-        currentTime
-      });
-
-      io.to(safeRoomId).emit('player-control', {
-        action: data.action,
-        currentTime: playback.currentTime,
-        paused: playback.paused,
-        updatedAt: playback.updatedAt,
-        hostKey: room.hostKey
-      });
     });
-
-    socket.on('viewer-ad-state', ({ roomId, inAdvertisement }) => {
-      const safeRoomId = sanitizeRoomId(roomId);
-      if (!safeRoomId || !currentUserKey) return;
-
-      const room = getRoom(safeRoomId);
-      if (!isCurrentSocketUser(room, currentUserKey, socket.id)) return;
-
-      handleAdvertisementState(io, safeRoomId, room, currentUserKey, !!inAdvertisement);
-    });
-
-    socket.on('request-sync', ({ roomId }) => {
-      const safeRoomId = sanitizeRoomId(roomId);
-      if (!safeRoomId || !currentUserKey) return;
-
-      const room = getRoom(safeRoomId);
-      if (!isCurrentSocketUser(room, currentUserKey, socket.id)) return;
-
-      if (room.hostKey === currentUserKey) {
-        room.lastHostSeenAt = Date.now();
-      }
-
-      emitHostStatusToSocket(socket, room, currentUserKey);
-      emitSyncToSocket(socket, room, currentUserKey);
-    });
-
-    socket.on('chat-message', ({ roomId, username, message }) => {
-      const safeRoomId = sanitizeRoomId(roomId);
-      const safeMessage = String(message || '').trim().slice(0, 300);
-
-      if (!safeRoomId || !safeMessage) return;
-
-      const room = getRoom(safeRoomId);
-      if (!isCurrentSocketUser(room, currentUserKey, socket.id)) return;
-
-      io.to(safeRoomId).emit('chat-message', {
-        username: sanitizeUsername(username),
-        message: safeMessage,
+    listen('chat-message', (data, user) => {
+      const message = String(data.message || '').trim().slice(0, 300);
+      if (!message || data.rulesVersion !== 1) return;
+      io.to(id).emit('chat-message', {
+        username: user.username, message,
         time: new Date().toLocaleTimeString('ru-RU', {
-          hour: '2-digit',
-          minute: '2-digit'
+          timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit'
         })
       });
     });
-
     socket.on('disconnect', () => {
-      if (!currentRoomId || !currentUserKey) return;
-
-      const room = rooms.get(currentRoomId);
-      if (!room) return;
-
-      const user = room.users.get(currentUserKey);
-      if (!user || user.socketId !== socket.id) return;
-
-      room.users.delete(currentUserKey);
-      room.adUsers.delete(currentUserKey);
-
-      if (room.hostKey === currentUserKey) {
-        room.lastHostSeenAt = Date.now();
-      }
-
-      if (room.adUsers.size === 0 && room.resumeAfterAds && room.users.size > 0) {
-        room.resumeAfterAds = false;
-
-        const playback = getEffectivePlayback(room.state.playback);
-
-        setRoomPlayback(room, {
-          paused: false,
-          currentTime: playback.currentTime
-        });
-
-        emitPlaybackToRoom(io, currentRoomId, room, 'play');
-      }
-
-      emitUsers(io, currentRoomId, room);
-
-      if (room.users.size === 0) {
-        scheduleRoomCleanup(currentRoomId, room);
-      }
+      if (room?.users.get(key)?.socketId !== socket.id) return;
+      room.users.delete(key);
+      if (room.adUsers.has(key)) setAd(io, id, room, key, false);
+      else emitUsers(io, id, room);
+      if (!room.users.size) scheduleRoomCleanup(id, room);
     });
   });
 }

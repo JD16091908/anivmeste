@@ -15,8 +15,8 @@
   <link rel="canonical" href="https://anivmeste.ru/" />
 
   <link rel="icon" type="image/png" href="/favicon.png" />
-  <link rel="stylesheet" href="/room.css" />
-  <link rel="stylesheet" href="/room-polish.css" />
+  <link rel="stylesheet" href="/room.css?v=sync2" />
+  <link rel="stylesheet" href="/room-polish.css?v=sync2" />
   <link rel="stylesheet" href="/room-mobile-fix.css" />
   <link rel="stylesheet" href="/overlay-patch.css" />
   <link rel="stylesheet" href="/room-ui-fix.css" />
@@ -92,7 +92,8 @@
       </div>
 
       <div class="player-shell player-shell-raised">
-        <div class="player-wrapper player-wrapper-overlay" id="playerWrapper"></div>
+        <div class="player-wrapper" id="playerWrapper"></div>
+        <div id="syncStatus" role="status"></div>
       </div>
 
       <div class="room-ad-shell" aria-label="Рекламный блок">
@@ -268,10 +269,27 @@
   </div>
 </div>
 
+<dialog id="chatConsent" aria-labelledby="rulesHeading">
+  <h2 id="rulesHeading">Перед первым сообщением</h2>
+  <p>Чтобы написать в чат, примите правила общения.</p>
+  <details>
+    <summary>Правила чата</summary>
+    <ul>
+      <li>Общайтесь уважительно, без оскорблений и угроз.</li>
+      <li>Не отправляйте спам и рекламу.</li>
+      <li>Предупреждайте о спойлерах заранее.</li>
+      <li>Не публикуйте чужие личные данные.</li>
+    </ul>
+  </details>
+  <div>
+    <button id="cancelRules" type="button">Отмена</button>
+    <button id="acceptRules" type="button">Принять и отправить</button>
+  </div>
+</dialog>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/chat.js"></script>
-<script src="/player.js"></script>
-<script src="/room.js"></script>
+<script src="/player.js?v=sync2"></script>
+<script src="/room.js?v=sync2"></script>
 
 </body>
 </html>

@@ -3,6 +3,7 @@ const KODIK_API_BASE = 'https://kodik-api.com';
 
 const CACHE_TTL = 10 * 60 * 1000;
 const searchCache = new Map();
+const embedOrigins = new Set();
 
 const KODIK_TYPES = 'anime-serial,anime,anime-film,anime-ova,anime-special';
 
@@ -741,6 +742,15 @@ async function animeBySelection(selected = {}) {
 
   const first = sorted[0] || candidates[0];
   const videos = mergeEpisodes(sorted.length ? sorted : candidates);
+  // Trust only origins obtained from the upstream catalogue.
+  for (const video of videos) {
+    try {
+      const url = new URL(video.iframeUrl);
+      if (url.protocol === 'https:') embedOrigins.add(url.origin);
+    } catch {
+      continue;
+    }
+  }
 
   const shikimoriId = shikimoriIdOf(first);
   const kodikId = first?.id || null;
@@ -763,6 +773,7 @@ async function animeBySelection(selected = {}) {
 }
 
 module.exports = {
+  isKodikOrigin: origin => embedOrigins.has(origin),
   searchAnime,
   animeBySelection
 };

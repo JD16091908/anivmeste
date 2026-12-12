@@ -15,16 +15,7 @@ const roomId = decodeURIComponent(window.location.pathname.split('/room/')[1] ||
 const SEARCH_ENDPOINTS = ['/api/kodik/search', '/api/yummy/search'];
 const SELECT_ENDPOINTS = ['/api/kodik/anime/by-selection', '/api/yummy/anime/by-selection'];
 
-const SYNC_TOLERANCE_SEC = 0.9;
-const SYNC_HARD_SEEK_SEC = 2.8;
-const SYNC_DRIFT_INTERVAL = 900;
-const SYNC_SEEK_COOLDOWN = 900;
-const HOST_BROADCAST_INTERVAL = 500;
-const USER_TIME_INTERVAL = 1000;
 const USER_TIME_STALE_MS = 15000;
-const RESYNC_AFTER_IFRAME_MS = 900;
-const REQUEST_SYNC_INTERVAL = 5000;
-
 const USER_KEY_STORAGE = 'anivmeste_user_key';
 const USERNAME_STORAGE = 'username';
 const MANUAL_USERNAME_STORAGE = 'saved_username_manual';
@@ -62,18 +53,6 @@ let username = resolveInitialUsername();
 let isHost = false;
 let selectedAnime = null;
 let latestSearchToken = 0;
-let pendingPlaybackApply = null;
-let userInteractedWithPlayer = false;
-let hostTimeBroadcastTimer = null;
-let userTimeBroadcastTimer = null;
-let driftCheckTimer = null;
-let requestSyncTimer = null;
-let hasShownHostMessage = false;
-let lastKnownHostTime = null;
-let lastKnownHostTimeAt = 0;
-let lastAppliedTargetTime = null;
-let lastAppliedAt = 0;
-let lastForcedSyncAt = 0;
 let audioContext = null;
 let latestRoomUsers = [];
 let usersRenderTicker = null;
@@ -82,31 +61,10 @@ let lastSearchResults = [];
 let lastSearchQueryNormalized = '';
 let activeSearchAbortController = null;
 let lastRenderedSearchSignature = '';
-let lastUserTimeEmitAtClient = 0;
 let currentLoadedEmbedUrl = null;
 let roomSupportCloseTimer = null;
 let isUsersPanelOpen = false;
-let adLockActive = false;
-let adLockUsersCount = 0;
-let localAdvertisementActive = false;
-let lastHostControlEmitAt = 0;
-let lastHostControlSignature = '';
-
 const userKey = getOrCreateUserKey();
-
-let currentState = {
-  animeId: null,
-  animeUrl: null,
-  episodeNumber: null,
-  embedUrl: null,
-  title: null,
-  duration: 0,
-  playback: {
-    paused: true,
-    currentTime: null,
-    updatedAt: 0
-  }
-};
 
 const hostBadge = document.getElementById('hostBadge');
 const usersList = document.getElementById('usersList');
@@ -209,7 +167,7 @@ function getOrCreateUserKey() {
   let key = safeLocalStorageGet(USER_KEY_STORAGE);
 
   if (!key) {
-    key = `uk_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    key = crypto.randomUUID();
     safeLocalStorageSet(USER_KEY_STORAGE, key);
   }
 
@@ -407,30 +365,6 @@ function formatWatchTime(seconds) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function getEffectivePlaybackTime(playback = currentState.playback) {
-  const safe = playback || {};
-  const base = typeof safe.currentTime === 'number' && !Number.isNaN(safe.currentTime)
-    ? safe.currentTime
-    : null;
-
-  if (base === null) return null;
-  if (safe.paused) return base;
-
-  const updatedAt = Number(safe.updatedAt || Date.now()) || Date.now();
-  const elapsed = Math.max(0, (Date.now() - updatedAt) / 1000);
-
-  return base + elapsed;
-}
-
-function getPlayerActualTimeFallback() {
-  if (window.PlayerModule && typeof window.PlayerModule.getCurrentTime === 'function') {
-    const playerTime = Number(window.PlayerModule.getCurrentTime());
-    if (Number.isFinite(playerTime) && playerTime >= 0) return playerTime;
-  }
-
-  return getEffectivePlaybackTime(currentState.playback);
-}
-
 function getPlayerName(video) {
   return String(video?.player || video?.dubbing || 'unknown').trim();
 }
@@ -533,272 +467,8 @@ function findDefaultContext(videos) {
   };
 }
 
-function removeCustomPlayerOverlay() {
-  document.querySelectorAll(
-    '.player-top-overlay, #playerTopOverlay, .player-overlay-controls, .overlay-dropdown'
-  ).forEach((element) => {
-    element.remove();
-  });
-}
-
-function getInterpolatedHostTime() {
-  if (lastKnownHostTime === null) return null;
-  if (currentState.playback.paused) return lastKnownHostTime;
-
-  const elapsed = (Date.now() - lastKnownHostTimeAt) / 1000;
-  return lastKnownHostTime + elapsed;
-}
-
-function normalizePlaybackFromServer(playback) {
-  if (!playback) return null;
-
-  const safeTime = typeof playback.currentTime === 'number' && !Number.isNaN(playback.currentTime)
-    ? playback.currentTime
-    : null;
-
-  return {
-    paused: !!playback.paused,
-    currentTime: safeTime,
-    updatedAt: Number(playback.updatedAt || Date.now()) || Date.now()
-  };
-}
-
-function applyPlaybackState(playback, { force = false, reason = 'sync' } = {}) {
-  if (!window.PlayerModule || !playback) return;
-
-  const normalized = normalizePlaybackFromServer(playback);
-  if (!normalized) return;
-
-  const now = Date.now();
-  let targetTime = normalized.currentTime;
-
-  if (targetTime !== null && !normalized.paused && normalized.updatedAt) {
-    const networkDelay = Math.max(0, (now - normalized.updatedAt) / 1000);
-    targetTime += networkDelay;
-  }
-
-  if (targetTime !== null) {
-    const actualTime = getPlayerActualTimeFallback();
-    const actualDrift = typeof actualTime === 'number' ? Math.abs(actualTime - targetTime) : Infinity;
-    const timeSinceLastApply = now - lastAppliedAt;
-    const targetDrift = Math.abs((lastAppliedTargetTime ?? -999) - targetTime);
-
-    const shouldSeek =
-      force ||
-      actualDrift >= SYNC_HARD_SEEK_SEC ||
-      (actualDrift >= SYNC_TOLERANCE_SEC && timeSinceLastApply > SYNC_SEEK_COOLDOWN) ||
-      (targetDrift > SYNC_TOLERANCE_SEC && timeSinceLastApply > SYNC_SEEK_COOLDOWN);
-
-    if (shouldSeek) {
-      try {
-        window.PlayerModule.seekTo(targetTime);
-      } catch {}
-
-      lastAppliedTargetTime = targetTime;
-      lastAppliedAt = now;
-    }
-  }
-
-  if (normalized.paused || adLockActive) {
-    try {
-      window.PlayerModule.pause();
-    } catch {}
-  } else {
-    try {
-      window.PlayerModule.play();
-    } catch {}
-  }
-
-  if (reason !== 'local') {
-    currentState.playback = {
-      paused: normalized.paused || adLockActive,
-      currentTime: targetTime !== null ? targetTime : normalized.currentTime,
-      updatedAt: Date.now()
-    };
-  }
-}
-
-function checkDrift() {
-  if (isHost || roomId === 'solo') return;
-  if (!currentState.embedUrl) return;
-  if (currentState.playback.paused) return;
-  if (adLockActive) return;
-
-  const hostTime = getInterpolatedHostTime();
-  if (hostTime === null) return;
-
-  const myTime = getPlayerActualTimeFallback();
-  if (typeof myTime !== 'number' || Number.isNaN(myTime)) return;
-
-  const drift = Math.abs(myTime - hostTime);
-  const now = Date.now();
-
-  if (drift > SYNC_HARD_SEEK_SEC && now - lastForcedSyncAt > SYNC_SEEK_COOLDOWN) {
-    try {
-      window.PlayerModule.seekTo(hostTime);
-      window.PlayerModule.play();
-    } catch {}
-
-    lastAppliedTargetTime = hostTime;
-    lastAppliedAt = now;
-    lastForcedSyncAt = now;
-    return;
-  }
-
-  if (drift > SYNC_TOLERANCE_SEC && now - lastForcedSyncAt > SYNC_SEEK_COOLDOWN) {
-    try {
-      window.PlayerModule.seekTo(hostTime);
-    } catch {}
-
-    lastAppliedTargetTime = hostTime;
-    lastAppliedAt = now;
-    lastForcedSyncAt = now;
-  }
-}
-
-function startDriftCheck() {
-  stopDriftCheck();
-
-  if (roomId === 'solo' || isHost) return;
-  driftCheckTimer = setInterval(checkDrift, SYNC_DRIFT_INTERVAL);
-}
-
-function stopDriftCheck() {
-  if (!driftCheckTimer) return;
-
-  clearInterval(driftCheckTimer);
-  driftCheckTimer = null;
-}
-
-function startRequestSyncTimer() {
-  stopRequestSyncTimer();
-
-  if (roomId === 'solo') return;
-
-  requestSyncTimer = setInterval(() => {
-    if (!socket.connected) return;
-    if (isHost) return;
-    socket.emit('request-sync', { roomId });
-  }, REQUEST_SYNC_INTERVAL);
-}
-
-function stopRequestSyncTimer() {
-  if (!requestSyncTimer) return;
-
-  clearInterval(requestSyncTimer);
-  requestSyncTimer = null;
-}
-
-function updateLocalPlaybackTimeFromPlayer() {
-  const ct = getPlayerActualTimeFallback();
-
-  if (typeof ct !== 'number' || Number.isNaN(ct) || ct < 0) {
-    return null;
-  }
-
-  currentState.playback.currentTime = ct;
-  currentState.playback.updatedAt = Date.now();
-
-  return ct;
-}
-
-function emitCurrentUserTime({ force = false } = {}) {
-  if (roomId === 'solo' || !currentState.embedUrl) return;
-
-  const now = Date.now();
-
-  if (!force && now - lastUserTimeEmitAtClient < 450) return;
-  lastUserTimeEmitAtClient = now;
-
-  const ct = updateLocalPlaybackTimeFromPlayer();
-
-  if (typeof ct === 'number' && ct >= 0) {
-    socket.emit('update-user-time', {
-      roomId,
-      currentTime: ct,
-      paused: !!currentState.playback.paused || adLockActive
-    });
-  }
-}
-
-function emitHostControl(action, currentTime, options = {}) {
-  if (!isHost || roomId === 'solo') return;
-  if (!currentState.embedUrl) return;
-
-  const safeTime = typeof currentTime === 'number' && Number.isFinite(currentTime)
-    ? currentTime
-    : getPlayerActualTimeFallback();
-
-  const rounded = Math.round((safeTime || 0) * 10) / 10;
-  const signature = `${action}:${rounded}:${!!options.paused}`;
-  const now = Date.now();
-
-  if (action !== 'timeupdate') {
-    lastHostControlSignature = signature;
-    lastHostControlEmitAt = now;
-  } else if (signature === lastHostControlSignature && now - lastHostControlEmitAt < 350) {
-    return;
-  }
-
-  lastHostControlSignature = signature;
-  lastHostControlEmitAt = now;
-
-  socket.emit('player-control', {
-    roomId,
-    action,
-    currentTime: safeTime,
-    paused: options.paused
-  });
-}
-
-function startHostTimers() {
-  stopHostTimers();
-
-  if (!isHost || roomId === 'solo') return;
-
-  hostTimeBroadcastTimer = setInterval(() => {
-    if (!isHost || roomId === 'solo' || !currentState.embedUrl) return;
-
-    const ct = updateLocalPlaybackTimeFromPlayer();
-
-    if (typeof ct === 'number' && ct >= 0) {
-      emitHostControl('timeupdate', ct, {
-        paused: !!currentState.playback.paused || adLockActive
-      });
-
-      emitCurrentUserTime({ force: true });
-    }
-  }, HOST_BROADCAST_INTERVAL);
-}
-
-function stopHostTimers() {
-  if (!hostTimeBroadcastTimer) return;
-
-  clearInterval(hostTimeBroadcastTimer);
-  hostTimeBroadcastTimer = null;
-}
-
-function startUserTimeTimer() {
-  stopUserTimeTimer();
-
-  if (roomId === 'solo') return;
-
-  emitCurrentUserTime({ force: true });
-
-  userTimeBroadcastTimer = setInterval(() => {
-    emitCurrentUserTime();
-  }, USER_TIME_INTERVAL);
-}
-
-function stopUserTimeTimer() {
-  if (!userTimeBroadcastTimer) return;
-
-  clearInterval(userTimeBroadcastTimer);
-  userTimeBroadcastTimer = null;
-}
-
 function updateControlState() {
-  const disabled = !canControl();
+  const disabled = !canControl() || !!currentState.adUsersCount;
 
   if (searchInput) {
     searchInput.disabled = disabled;
@@ -821,7 +491,6 @@ function updateControlState() {
     button.disabled = disabled;
   });
 
-  removeCustomPlayerOverlay();
 }
 
 function updateSelectedAnimeInfoContent(anime = null) {
@@ -853,7 +522,7 @@ function updateSelectedAnimeInfoContent(anime = null) {
           ${anime.year ? escapeHtml(String(anime.year)) : ''}${anime.type ? ` • ${escapeHtml(anime.type)}` : ''}${anime.status ? ` • ${escapeHtml(anime.status)}` : ''}
         </div>
         ${descriptionContent}
-        <div class="selected-anime-extra">Озвучек: ${players.length} • Сезонов: ${seasons.length} • Серий: ${episodes.length}</div>
+        ${players.length ? `<div class="selected-anime-extra">Озвучек: ${players.length} • Сезонов: ${seasons.length} • Серий: ${episodes.length}</div>` : ''}
       </div>
     </div>
   `;
@@ -869,45 +538,14 @@ function showPlaceholderUi(title = 'Ничего не выбрано', descripti
     description
   });
 
-  removeCustomPlayerOverlay();
 }
 
 function showBlockedAnimeMessage(message = 'Данное аниме запрещено на территории вашей страны') {
   selectedAnime = null;
   currentLoadedEmbedUrl = null;
 
-  currentState = {
-    animeId: null,
-    animeUrl: null,
-    episodeNumber: null,
-    embedUrl: null,
-    title: null,
-    duration: 0,
-    playback: {
-      paused: true,
-      currentTime: 0,
-      updatedAt: Date.now()
-    }
-  };
-
   updateSelectedAnimeInfoContent(null);
   showPlaceholderUi('Просмотр недоступен', message);
-}
-
-function showViewerHint(text = 'Если серия не стартовала, нажмите по плееру один раз.') {
-  if (isHost || roomId === 'solo') return;
-  sys(text);
-}
-
-function hideViewerHintOverlay() {
-  const playerWrapper = document.getElementById('playerWrapper');
-  if (!playerWrapper) return;
-
-  const placeholderEl = playerWrapper.querySelector('.placeholder');
-  if (!placeholderEl) return;
-  if (!placeholderEl.classList.contains('placeholder-click-through')) return;
-
-  placeholderEl.style.display = 'none';
 }
 
 function setUsersPanelOpen(nextOpen) {
@@ -916,156 +554,6 @@ function setUsersPanelOpen(nextOpen) {
   isUsersPanelOpen = !!nextOpen;
   usersDropdownPanel.classList.toggle('is-open', isUsersPanelOpen);
   toggleUsersPanelBtn.setAttribute('aria-expanded', String(isUsersPanelOpen));
-}
-
-let bridge = {
-  playerType: 'unknown',
-  iframeWindow: null
-};
-
-function resetBridge() {
-  bridge = {
-    playerType: 'unknown',
-    iframeWindow: null
-  };
-}
-
-function loadIframe(embedUrl) {
-  const playerWrapper = document.getElementById('playerWrapper');
-  if (!playerWrapper || !window.PlayerModule) return;
-
-  if (!embedUrl) {
-    currentLoadedEmbedUrl = null;
-    showPlaceholderUi('Серия не запущена', 'У выбранного тайтла отсутствует iframe');
-    return;
-  }
-
-  stopHostTimers();
-  stopUserTimeTimer();
-  stopDriftCheck();
-  resetBridge();
-
-  lastKnownHostTime = null;
-  lastKnownHostTimeAt = 0;
-  lastAppliedTargetTime = null;
-  lastAppliedAt = 0;
-  lastForcedSyncAt = 0;
-  lastUserTimeEmitAtClient = 0;
-  localAdvertisementActive = false;
-
-  window.PlayerModule.mountIframe(playerWrapper, {
-    src: embedUrl,
-    title: currentState.title
-  });
-
-  removeCustomPlayerOverlay();
-
-  setTimeout(removeCustomPlayerOverlay, 50);
-  setTimeout(removeCustomPlayerOverlay, 250);
-  setTimeout(removeCustomPlayerOverlay, 700);
-  setTimeout(removeCustomPlayerOverlay, 1500);
-
-  currentLoadedEmbedUrl = embedUrl;
-
-  bridge.playerType = typeof window.PlayerModule.detectPlayerType === 'function'
-    ? window.PlayerModule.detectPlayerType(embedUrl)
-    : 'unknown';
-
-  startUserTimeTimer();
-
-  if (isHost) {
-    startHostTimers();
-  } else if (roomId !== 'solo') {
-    startDriftCheck();
-
-    setTimeout(() => {
-      socket.emit('request-sync', { roomId });
-    }, RESYNC_AFTER_IFRAME_MS);
-  }
-
-  if (!isHost && roomId !== 'solo') {
-    setTimeout(() => {
-      if (!userInteractedWithPlayer) {
-        showViewerHint();
-      }
-    }, 1200);
-  }
-}
-
-function launchEpisode(episode, anime) {
-  if (!episode) return;
-
-  const embedUrl = getIframeUrl(episode);
-  const season = getSeasonNumber(episode);
-  const episodeNumber = getEpisodeNumber(episode);
-  const playerName = getPlayerName(episode);
-  const title = `${anime?.title || 'Аниме'} — ${playerName}, сезон ${season}, серия ${episodeNumber}`;
-
-  currentState = {
-    animeId: anime?.animeId ?? null,
-    animeUrl: anime?.animeUrl ?? null,
-    episodeNumber,
-    embedUrl,
-    title,
-    duration: 0,
-    playback: {
-      paused: true,
-      currentTime: 0,
-      updatedAt: Date.now()
-    }
-  };
-
-  userInteractedWithPlayer = true;
-  pendingPlaybackApply = null;
-  adLockActive = false;
-  adLockUsersCount = 0;
-
-  loadIframe(embedUrl);
-
-  if (roomId !== 'solo') {
-    socket.emit('change-video', {
-      roomId,
-      embedUrl,
-      title,
-      animeId: currentState.animeId,
-      animeUrl: currentState.animeUrl,
-      episodeNumber
-    });
-  } else {
-    sys(`Вы выбрали: ${title}`);
-  }
-}
-
-function handleHostInternalVideoChange(change = {}) {
-  if (!isHost || roomId === 'solo') return;
-
-  const newUrl = change.newUrl || change.link || change.url;
-  if (!newUrl) return;
-
-  const episodeNumber = Number(change.episode || change.episodeNumber || currentState.episodeNumber || 1);
-  const nextTitle = currentState.title || 'Аниме';
-
-  currentState = {
-    ...currentState,
-    episodeNumber,
-    embedUrl: newUrl,
-    playback: {
-      paused: true,
-      currentTime: 0,
-      updatedAt: Date.now()
-    }
-  };
-
-  currentLoadedEmbedUrl = newUrl;
-
-  socket.emit('change-video', {
-    roomId,
-    embedUrl: newUrl,
-    title: nextTitle,
-    animeId: currentState.animeId,
-    animeUrl: currentState.animeUrl,
-    episodeNumber
-  });
 }
 
 function extractTbIndex(title) {
@@ -1425,7 +913,7 @@ const debouncedSearchAnime = window.AnivmesteDebounce(async (query) => {
 }, SEARCH_DEBOUNCE_MS);
 
 async function selectAnime(item) {
-  if (!item || !canControl()) return;
+  if (!item || !canControl() || currentState.adUsersCount) return;
   if (selectedAnimeInfo) selectedAnimeInfo.innerHTML = 'Загрузка...';
 
   try {
@@ -1583,357 +1071,216 @@ function initializeRoomSupportModal() {
   roomSupportModal.style.setProperty('display', 'none', 'important');
 }
 
-function bindPlayerEvents() {
-  if (window.PlayerModule && typeof window.PlayerModule.onVideoChanged === 'function') {
-    window.PlayerModule.onVideoChanged(handleHostInternalVideoChange);
+const player = window.PlayerModule;
+const solo = roomId === 'solo';
+const statusLine = document.getElementById('syncStatus');
+let currentState = { version: -1, media: 0 };
+let synced = false;
+let receivedAt = 0;
+let lastTick = 0;
+let lastCorrection = -Infinity;
+let restoring = false;
+let pendingSelection = null;
+let queuedSelection = null;
+let queuedSample = null;
+let waitingForAdRelease = false;
+
+function targetTime() {
+  const { currentTime, paused } = currentState.playback;
+  return currentTime + (paused ? 0 : (performance.now() - receivedAt) / 1000);
+}
+
+function correct(force = false) {
+  if (!synced || !currentState.embedUrl || !player.ready || player.ad || waitingForAdRelease) return;
+  if (isHost && !restoring && !currentState.adUsersCount && !force) return;
+  const now = performance.now();
+
+  const goal = targetTime();
+  const paused = currentState.playback.paused;
+  const drift = Math.abs(goal - player.position());
+  const seek = drift > (paused || force ? 0.35 : 1.4);
+  if (!seek && paused === player.paused) restoring = false;
+  if (!force && now - lastCorrection < 800) return;
+  if (paused !== player.paused || force || seek) {
+    lastCorrection = now;
+    if (paused) player.command('pause');
+    if (seek) player.command('seek', { time: goal, seconds: goal });
+    if (!paused) player.command('play');
   }
+}
 
-  window.addEventListener('player:time-update', (event) => {
-    const seconds = event.detail?.time;
-    if (typeof seconds !== 'number' || Number.isNaN(seconds) || seconds < 0) return;
-
-    currentState.playback.currentTime = seconds;
-    currentState.playback.updatedAt = Date.now();
-
-    if (isHost) {
-      lastKnownHostTime = seconds;
-      lastKnownHostTimeAt = Date.now();
-    }
-
-    emitCurrentUserTime();
-  });
-
-  window.addEventListener('player:duration-update', (event) => {
-    const duration = event.detail?.duration;
-    if (typeof duration === 'number' && duration > 0) {
-      currentState.duration = duration;
-    }
-  });
-
-  window.addEventListener('player:play', () => {
-    const currentTime = updateLocalPlaybackTimeFromPlayer();
-
-    currentState.playback.paused = false;
-    currentState.playback.currentTime = typeof currentTime === 'number' ? currentTime : currentState.playback.currentTime;
-    currentState.playback.updatedAt = Date.now();
-
-    emitCurrentUserTime({ force: true });
-
-    if (!isHost || roomId === 'solo') return;
-
-    emitHostControl('play', currentState.playback.currentTime, {
-      paused: false
-    });
-  });
-
-  window.addEventListener('player:pause', () => {
-    const currentTime = updateLocalPlaybackTimeFromPlayer();
-
-    currentState.playback.paused = true;
-    currentState.playback.currentTime = typeof currentTime === 'number' ? currentTime : currentState.playback.currentTime;
-    currentState.playback.updatedAt = Date.now();
-
-    emitCurrentUserTime({ force: true });
-
-    if (!isHost || roomId === 'solo') return;
-
-    emitHostControl('pause', currentState.playback.currentTime, {
-      paused: true
-    });
-  });
-
-  window.addEventListener('player:local-play', () => {
-    currentState.playback.paused = false;
-    currentState.playback.updatedAt = Date.now();
-    emitCurrentUserTime({ force: true });
-  });
-
-  window.addEventListener('player:local-pause', () => {
-    const currentTime = updateLocalPlaybackTimeFromPlayer();
-
-    currentState.playback.paused = true;
-    currentState.playback.currentTime = typeof currentTime === 'number' ? currentTime : currentState.playback.currentTime;
-    currentState.playback.updatedAt = Date.now();
-
-    emitCurrentUserTime({ force: true });
-  });
-
-  window.addEventListener('player:advertisement-started', () => {
-    if (roomId === 'solo' || localAdvertisementActive) return;
-
-    localAdvertisementActive = true;
-
-    socket.emit('viewer-ad-state', {
-      roomId,
-      inAdvertisement: true
-    });
-  });
-
-  window.addEventListener('player:advertisement-ended', () => {
-    if (roomId === 'solo' || !localAdvertisementActive) return;
-
-    localAdvertisementActive = false;
-
-    socket.emit('viewer-ad-state', {
-      roomId,
-      inAdvertisement: false
-    });
+function mount(state) {
+  currentLoadedEmbedUrl = state.embedUrl;
+  player.mountIframe(document.getElementById('playerWrapper'), {
+    src: state.embedUrl, title: state.title
   });
 }
 
+function choose(data, internal = false) {
+  if (solo) return mount(data);
+  if (!isHost || !synced || currentState.adUsersCount || player.ad) return;
+  pendingSelection = internal ? data : null;
+  socket.emit('change-video', { ...data, roomId, media: currentState.media });
+}
+
+function launchEpisode(episode, anime) {
+  choose({
+    animeId: anime.animeId, animeUrl: anime.animeUrl, title: anime.title,
+    episodeNumber: getEpisodeNumber(episode), season: getSeasonNumber(episode),
+    translationId: episode.translationId, translationTitle: getPlayerName(episode),
+    embedUrl: getIframeUrl(episode)
+  });
+}
+
+function onSelection({ detail: change }) {
+  if (!synced || !currentState.embedUrl || player.ad || !change) return;
+  if (pendingSelection) {
+    queuedSelection = change;
+    return;
+  }
+  const state = currentState;
+  const link = change.link || change.url || change.iframe_url || change.iframeUrl ||
+    change.player_link || change.playerLink || change.src;
+  let url;
+  try { url = new URL(link || state.embedUrl, state.embedUrl); } catch { return; }
+  const episodeNumber = Number(change.episode ?? change.episode_number ?? change.number ??
+    url.searchParams.get('episode')) || state.episodeNumber;
+  const season = Number(change.season ?? url.searchParams.get('season')) || state.season;
+  const id = change.translation_id ?? change.translationId ?? change.translation?.id ??
+    url.searchParams.get('translation');
+  const label = change.translation_title || change.translationTitle || change.translation?.title ||
+    (typeof change.translation === 'string' ? change.translation : '');
+  const differentEpisode = episodeNumber !== state.episodeNumber || season !== state.season;
+  const differentVoice = id != null ? String(id) !== String(state.translationId)
+    : !!label && label !== state.translationTitle;
+  const old = new URL(state.embedUrl);
+  const differentPath = link && (old.pathname !== url.pathname || old.origin !== url.origin);
+  if (!differentEpisode && !differentVoice && !differentPath && (!link || url.search === old.search || !url.search)) return;
+  if (!isHost || currentState.adUsersCount) {
+    if (differentEpisode || differentVoice || differentPath) mount(currentState);
+    return;
+  }
+  const match = selectedAnime?.videos?.find(v => getEpisodeNumber(v) === episodeNumber &&
+    getSeasonNumber(v) === season && (id != null ? String(v.translationId) === String(id)
+    : getPlayerName(v) === (label || state.translationTitle)));
+  if (!link && match) url = new URL(getIframeUrl(match), old);
+  if (!link && differentVoice && !match && id == null) {
+    sys('Kodik не передал ссылку или идентификатор озвучки.');
+    return;
+  }
+  url.searchParams.set('season', season);
+  url.searchParams.set('episode', episodeNumber);
+  if (!link && !match && differentVoice) url.searchParams.set('translation', id);
+  choose({
+    animeId: state.animeId, animeUrl: state.animeUrl, title: state.title,
+    translationId: id ?? match?.translationId ?? state.translationId,
+    translationTitle: label || match?.translationTitle || state.translationTitle,
+    episodeNumber, season, embedUrl: url.href,
+    keepTime: !differentEpisode, playing: !player.paused
+  }, true);
+}
+
+function receive(state, initial = false) {
+  if (!initial && (!synced || state.version <= currentState.version)) return;
+  const changed = state.media !== currentState.media || currentLoadedEmbedUrl !== state.embedUrl;
+  const internal = pendingSelection && state.embedUrl === pendingSelection.embedUrl && !initial;
+  const wasLocked = currentState.adUsersCount > 0;
+  currentState = state;
+  receivedAt = performance.now();
+  if (initial) {
+    isHost = state.isHost;
+    synced = true;
+    if (player.ad && !changed) reportAd(true);
+  }
+  if (initial || changed) {
+    pendingSelection = null;
+    if (internal) {
+      if (player.ad) reportAd(true);
+      if (queuedSelection) onSelection({ detail: queuedSelection });
+      if (queuedSample && !pendingSelection && !player.ad) sendSample(queuedSample);
+    }
+    queuedSelection = queuedSample = null;
+  }
+  if (initial && isHost && state.embedUrl) restoring = true;
+  if (!state.embedUrl) {
+    showPlaceholderUi('Ничего не выбрано', isHost ? 'Выберите аниме' : 'Хост пока не запустил тайтл');
+  } else if (changed || initial && !currentLoadedEmbedUrl) {
+    waitingForAdRelease = false;
+    restoring = initial && isHost;
+    if (internal) currentLoadedEmbedUrl = state.embedUrl;
+    else mount(state);
+    if (!isHost || !selectedAnime) updateSelectedAnimeInfoContent({ title: state.title });
+  }
+  statusLine.textContent = state.adUsersCount
+    ? 'Ждём окончания рекламы у зрителей (' + state.adUsersCount + ')'
+    : state.embedUrl ? [state.translationTitle, 'Сезон ' + state.season, 'Серия ' + state.episodeNumber,
+      !isHost && !state.playback.paused ? 'Если видео не началось, нажмите ▶ в плеере' : ''].filter(Boolean).join(' · ') : '';
+  if (initial || changed || state.reason === 'ads') updateControlState();
+  if (!state.embedUrl) return;
+  if (state.reason === 'ads' || initial) waitingForAdRelease = false;
+  if (wasLocked && !state.adUsersCount || state.reason === 'ads' && !state.adUsersCount) {
+    restoring = isHost;
+    correct(true);
+  } else if (!isHost || restoring || state.adUsersCount) {
+    correct(initial || ['pause','play','seek','ads'].includes(state.reason));
+  }
+}
+
+function reportAd(active) {
+  if (!synced || pendingSelection) return;
+  waitingForAdRelease = !active;
+  socket.emit('viewer-ad-state', { roomId, media: currentState.media, inAdvertisement: active });
+}
+
+function sendSample(detail) {
+  const now = performance.now();
+  if (detail.action === 'tick' && now - lastTick < 1200) return;
+  lastTick = now;
+  socket.emit('player-control', {
+    roomId, media: currentState.media, version: currentState.version,
+    action: detail.action, currentTime: detail.time
+  });
+}
+
+function bindPlayerEvents() {
+  if (solo) return;
+  window.addEventListener('player:advert', e => reportAd(e.detail));
+  window.addEventListener('player:selection', onSelection);
+  window.addEventListener('player:ready', () => {
+    if (!isHost || restoring || currentState.adUsersCount) correct(true);
+  });
+  window.addEventListener('player:sample', ({ detail }) => {
+    if (!synced || waitingForAdRelease || player.ad) return;
+    if (pendingSelection) {
+      if (detail.action !== 'tick') queuedSample = detail;
+      return;
+    }
+    if (!isHost || currentState.adUsersCount || restoring) return correct();
+    sendSample(detail);
+  });
+  setInterval(() => {
+    if (!synced || !currentState.embedUrl || !player.ready || player.ad) return;
+    correct();
+    socket.emit('update-user-time', {
+      roomId, media: currentState.media, currentTime: player.position(), paused: player.paused
+    });
+  }, 1200);
+}
+
 function bindSocketEvents() {
-  socket.on('connect', () => {
-    if (roomId !== 'solo') {
-      socket.emit('join-room', {
-        roomId,
-        username,
-        userKey
-      });
-
-      startRequestSyncTimer();
-    } else {
-      isHost = true;
-
-      if (window.PlayerModule) {
-        window.PlayerModule.setHostState(true);
-      }
-
-      updateControlState();
-      updateSelectedAnimeInfoContent(selectedAnime);
-      showPlaceholderUi(currentState.title || 'Ничего не выбрано', 'Выберите аниме');
-    }
-  });
-
-  socket.on('join-error', ({ message }) => {
-    alert(message || 'Не удалось войти в комнату');
-    window.location.href = '/';
-  });
-
-  socket.on('disconnect', () => {
-    stopHostTimers();
-    stopUserTimeTimer();
-    stopDriftCheck();
-    stopRequestSyncTimer();
-  });
-
-  socket.on('you-are-host', () => {
+  if (solo) {
     isHost = true;
-
-    if (window.PlayerModule) {
-      window.PlayerModule.setHostState(true);
-    }
-
+    return;
+  }
+  socket.on('connect', () => socket.emit('join-room', { roomId, username, userKey }));
+  socket.on('disconnect', () => {
+    synced = isHost = false;
     updateControlState();
-    stopDriftCheck();
-
-    if (currentState.embedUrl) {
-      startHostTimers();
-    }
-
-    if (!hasShownHostMessage) {
-      sys('Вы хост комнаты');
-      hasShownHostMessage = true;
-    }
+    statusLine.textContent = 'Соединение потеряно';
   });
-
-  socket.on('sync-state', (state) => {
-    const nextEmbedUrl = state.embedUrl ?? null;
-
-    isHost = !!state.isHost;
-    adLockActive = !!state.adLock;
-    adLockUsersCount = Number(state.adUsersCount || 0);
-
-    if (window.PlayerModule) {
-      window.PlayerModule.setHostState(isHost);
-    }
-
-    updateControlState();
-
-    const playback = normalizePlaybackFromServer(state.playback) || {
-      paused: true,
-      currentTime: 0,
-      updatedAt: 0
-    };
-
-    currentState = {
-      animeId: state.animeId ?? null,
-      animeUrl: state.animeUrl ?? null,
-      episodeNumber: state.episodeNumber ?? null,
-      embedUrl: nextEmbedUrl,
-      title: state.title ?? null,
-      duration: currentState.duration || 0,
-      playback: {
-        ...playback,
-        paused: playback.paused || adLockActive
-      }
-    };
-
-    if (typeof playback.currentTime === 'number') {
-      lastKnownHostTime = playback.currentTime;
-      lastKnownHostTimeAt = Date.now();
-    }
-
-    if (nextEmbedUrl) {
-      if (currentLoadedEmbedUrl !== nextEmbedUrl) {
-        loadIframe(nextEmbedUrl);
-
-        pendingPlaybackApply = currentState.playback;
-
-        setTimeout(() => {
-          if (pendingPlaybackApply) {
-            const pending = pendingPlaybackApply;
-            pendingPlaybackApply = null;
-            applyPlaybackState(pending, {
-              force: true,
-              reason: 'sync-state'
-            });
-          }
-        }, 900);
-      } else {
-        if (!isHost) {
-          applyPlaybackState(currentState.playback, {
-            force: false,
-            reason: 'sync-state-same-video'
-          });
-
-          startDriftCheck();
-        } else {
-          startHostTimers();
-        }
-
-        startUserTimeTimer();
-        removeCustomPlayerOverlay();
-      }
-    } else {
-      pendingPlaybackApply = null;
-      currentLoadedEmbedUrl = null;
-      showPlaceholderUi('Ничего не выбрано', isHost ? 'Выберите аниме' : 'Хост пока не запустил тайтл');
-    }
-  });
-
-  socket.on('video-changed', (state) => {
-    const nextEmbedUrl = state.embedUrl ?? null;
-
-    adLockActive = !!state.adLock;
-    adLockUsersCount = Number(state.adUsersCount || 0);
-
-    const playback = normalizePlaybackFromServer(state.playback) || {
-      paused: true,
-      currentTime: 0,
-      updatedAt: Date.now()
-    };
-
-    currentState = {
-      animeId: state.animeId ?? null,
-      animeUrl: state.animeUrl ?? null,
-      episodeNumber: state.episodeNumber ?? null,
-      embedUrl: nextEmbedUrl,
-      title: state.title ?? null,
-      duration: 0,
-      playback: {
-        ...playback,
-        paused: playback.paused || adLockActive
-      }
-    };
-
-    if (nextEmbedUrl) {
-      if (currentLoadedEmbedUrl !== nextEmbedUrl) {
-        loadIframe(nextEmbedUrl);
-        pendingPlaybackApply = currentState.playback;
-      } else {
-        pendingPlaybackApply = null;
-
-        if (!isHost) {
-          applyPlaybackState(currentState.playback, {
-            force: true,
-            reason: 'video-changed-same-video'
-          });
-
-          startDriftCheck();
-        } else {
-          startHostTimers();
-        }
-
-        startUserTimeTimer();
-        removeCustomPlayerOverlay();
-      }
-    } else {
-      pendingPlaybackApply = null;
-      currentLoadedEmbedUrl = null;
-      showPlaceholderUi('Ничего не выбрано', 'Хост пока не запустил тайтл');
-    }
-  });
-
-  socket.on('player-control', ({ action, currentTime, paused, updatedAt }) => {
-    if (roomId === 'solo') return;
-
-    const safeTime = typeof currentTime === 'number' && !Number.isNaN(currentTime)
-      ? currentTime
-      : currentState.playback.currentTime;
-
-    const newPaused = typeof paused === 'boolean' ? paused : action === 'pause';
-
-    lastKnownHostTime = safeTime ?? 0;
-    lastKnownHostTimeAt = Date.now();
-
-    currentState.playback = {
-      paused: newPaused || adLockActive,
-      currentTime: safeTime ?? 0,
-      updatedAt: Number(updatedAt || Date.now()) || Date.now()
-    };
-
-    if (isHost && action === 'timeupdate') {
-      emitCurrentUserTime();
-      return;
-    }
-
-    if (action === 'timeupdate') {
-      checkDrift();
-      emitCurrentUserTime();
-      return;
-    }
-
-    if (action === 'play' || action === 'pause' || action === 'seek') {
-      applyPlaybackState(currentState.playback, {
-        force: true,
-        reason: action
-      });
-
-      lastAppliedAt = Date.now();
-      lastAppliedTargetTime = safeTime;
-      lastForcedSyncAt = Date.now();
-    }
-  });
-
-  socket.on('room-ad-lock', ({ active, adUsersCount, playback }) => {
-    adLockActive = !!active;
-    adLockUsersCount = Number(adUsersCount || 0);
-
-    const normalized = normalizePlaybackFromServer(playback);
-
-    if (normalized) {
-      currentState.playback = {
-        ...normalized,
-        paused: normalized.paused || adLockActive
-      };
-    }
-
-    if (adLockActive) {
-      try {
-        window.PlayerModule?.pause();
-      } catch {}
-
-      return;
-    }
-
-    if (normalized && !normalized.paused) {
-      applyPlaybackState(normalized, {
-        force: true,
-        reason: 'ad-lock-ended'
-      });
-    }
-  });
-
+  socket.on('join-error', ({ message }) => sys(message));
+  socket.on('sync-state', state => receive(state, true));
+  socket.on('room-state', state => receive(state));
   socket.on('room-users', renderUsers);
 
   socket.on('system-message', ({ text }) => sys(text));
@@ -1956,24 +1303,17 @@ function bindSocketEvents() {
 
 function bindUiEvents() {
   window.addEventListener('pointerdown', () => {
-    userInteractedWithPlayer = true;
-    hideViewerHintOverlay();
     unlockAudioContext();
-    removeCustomPlayerOverlay();
   });
 
   window.addEventListener('keydown', () => {
-    userInteractedWithPlayer = true;
-    hideViewerHintOverlay();
     unlockAudioContext();
-    removeCustomPlayerOverlay();
   });
 
   document.addEventListener('click', (event) => {
     const withinSearch = event.target.closest('.anime-search-section, .center-search-panel');
     if (!withinSearch) hideSearchResultsUi();
 
-    removeCustomPlayerOverlay();
   });
 
   if (copyLinkBtn) {
@@ -1992,7 +1332,6 @@ function bindUiEvents() {
   if (cinemaModeBtn) {
     cinemaModeBtn.addEventListener('click', () => {
       roomPage?.classList.toggle('cinema-mode');
-      removeCustomPlayerOverlay();
     });
   }
 
@@ -2030,7 +1369,6 @@ function bindUiEvents() {
         closeRoomSupportModal(event);
       }
 
-      removeCustomPlayerOverlay();
     }
   });
 
@@ -2050,16 +1388,33 @@ function bindUiEvents() {
     });
   }
 
+  const dialog = document.getElementById('chatConsent');
+  const consentKey = 'anivmeste_chat_rules_v1_' + userKey;
+  let accepted = safeLocalStorageGet(consentKey) === 'yes';
+  document.getElementById('acceptRules').onclick = () => {
+    accepted = true;
+    safeLocalStorageSet(consentKey, 'yes');
+    dialog.close();
+    sendBtn.click();
+  };
+  document.getElementById('cancelRules').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => chatInput.focus());
   if (sendBtn && chatInput) {
     sendBtn.addEventListener('click', () => {
       const message = chatInput.value.trim();
       if (!message) return;
+      if (!accepted) {
+        dialog.showModal();
+        return;
+      }
+      if (!solo && !synced) return;
 
       unlockAudioContext();
       playChatSound();
 
       if (roomId !== 'solo') {
         socket.emit('chat-message', {
+          rulesVersion: 1,
           roomId,
           username,
           message
@@ -2102,18 +1457,6 @@ function bindUiEvents() {
   }
 
   window.addEventListener('beforeunload', () => {
-    if (localAdvertisementActive && roomId !== 'solo') {
-      socket.emit('viewer-ad-state', {
-        roomId,
-        inAdvertisement: false
-      });
-    }
-
-    stopHostTimers();
-    stopUserTimeTimer();
-    stopDriftCheck();
-    stopRequestSyncTimer();
-
     if (usersRenderTicker) {
       clearInterval(usersRenderTicker);
       usersRenderTicker = null;
@@ -2148,20 +1491,6 @@ function initRoomPage() {
   renderUsers([]);
   startUsersRenderTicker();
 
-  const playerWrapper = document.getElementById('playerWrapper');
-
-  if (playerWrapper) {
-    const overlayObserver = new MutationObserver(() => {
-      removeCustomPlayerOverlay();
-    });
-
-    overlayObserver.observe(playerWrapper, {
-      childList: true,
-      subtree: true
-    });
-  }
-
-  removeCustomPlayerOverlay();
 }
 
 initRoomPage();

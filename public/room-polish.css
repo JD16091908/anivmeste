@@ -12,7 +12,6 @@
 .room-page .small-btn,
 .room-page .btn,
 .room-page .watch-order-toggle,
-.room-page .overlay-control-btn,
 .room-page .search-results-toggle,
 .room-page .nickname-save-btn {
   position: relative;
@@ -34,7 +33,6 @@
 .room-page .small-btn::before,
 .room-page .btn::before,
 .room-page .watch-order-toggle::before,
-.room-page .overlay-control-btn::before,
 .room-page .search-results-toggle::before,
 .room-page .nickname-save-btn::before {
   display: none;
@@ -43,7 +41,6 @@
 .room-page .small-btn:hover,
 .room-page .btn:hover,
 .room-page .watch-order-toggle:hover,
-.room-page .overlay-control-btn:hover,
 .room-page .search-results-toggle:hover,
 .room-page .nickname-save-btn:hover {
   background:
@@ -58,7 +55,6 @@
 .room-page .small-btn:active,
 .room-page .btn:active,
 .room-page .watch-order-toggle:active,
-.room-page .overlay-control-btn:active,
 .room-page .search-results-toggle:active,
 .room-page .nickname-save-btn:active {
   transform: translateY(0);
@@ -68,7 +64,6 @@
 .room-page .small-btn:disabled,
 .room-page .btn:disabled,
 .room-page .watch-order-toggle:disabled,
-.room-page .overlay-control-btn:disabled,
 .room-page .search-results-toggle:disabled,
 .room-page .nickname-save-btn:disabled {
   opacity: 0.55;
@@ -128,9 +123,7 @@
 }
 
 .room-page .search-result-item:hover,
-.room-page .search-result-item.active,
-.room-page .overlay-dropdown-item:hover,
-.room-page .overlay-dropdown-item.active {
+.room-page .search-result-item.active{
   background: rgba(130, 150, 255, 0.14);
 }
 
