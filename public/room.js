@@ -10,6 +10,8 @@ if (window.location.pathname === '/room.html') {
 const roomId = decodeURIComponent(window.location.pathname.split('/room/')[1] || '');
 
 const solo = roomId === 'solo';
+let soloLibrary = null;
+let soloSelection = 0;
 const socket = solo ? null : io();
 
 if (solo) {
@@ -511,6 +513,7 @@ function showPlaceholderUi(title = 'Ничего не выбрано', descripti
   if (!playerWrapper || !window.PlayerModule) return;
 
   currentLoadedEmbedUrl = null;
+  soloLibrary?.stop();
   window.PlayerModule.showPlaceholder(playerWrapper, {
     title,
     description
@@ -896,6 +899,7 @@ const debouncedSearchAnime = window.AnivmesteDebounce(async (query) => {
 
 async function selectAnime(item) {
   if (!item || !canControl() || currentState.adUsersCount) return;
+  const request = solo ? ++soloSelection : 0;
   if (selectedAnimeInfo) selectedAnimeInfo.innerHTML = 'Загрузка...';
 
   try {
@@ -915,6 +919,7 @@ async function selectAnime(item) {
       })
     });
 
+    if (solo && request !== soloSelection) return;
     selectedAnime = {
       ...data,
       shikimoriId: item.shikimoriId || data.shikimoriId || null,
@@ -930,13 +935,16 @@ async function selectAnime(item) {
     }
 
     updateSelectedAnimeInfoContent(selectedAnime);
-    launchEpisode(context.episode, selectedAnime);
+    const episode = soloLibrary?.start(item, selectedAnime, context.episode) || context.episode;
+    launchEpisode(episode, selectedAnime);
     if (solo) {
       searchStatus.textContent = '';
       document.title = selectedAnime.title + ' — AniVmeste';
       searchInput.blur();
+      hideSearchResultsUi();
     }
   } catch (error) {
+    if (solo && request !== soloSelection) return;
     if (String(error?.message || '').includes('ANIME_BLOCKED_BY_COUNTRY')) {
       showBlockedAnimeMessage();
       return;
