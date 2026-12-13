@@ -25,7 +25,7 @@
   <link rel="icon" type="image/png" href="/mascot-icon.png">
   <link rel="apple-touch-icon" href="/mascot-icon.png">
   <meta name="theme-color" content="#100e1c">
-  <link rel="stylesheet" href="/brand.css?v=cinema2">
+  <link rel="stylesheet" href="/brand.css?v=cats3">
 </head>
 <body>
 
@@ -93,11 +93,6 @@
       <div class="player-shell player-shell-raised">
         <div class="player-wrapper" id="playerWrapper"></div>
         <div id="syncStatus" role="status"></div>
-        <aside id="supportPrompt" aria-label="Поддержка сервера" hidden>
-          <span>Понравилось смотреть вместе? Можно помочь оплатить сервер Anivmeste.</span>
-          <button type="button" id="supportServer">Поддержать сервер</button>
-          <button type="button" id="dismissSupport" aria-label="Закрыть просьбу о поддержке">×</button>
-        </aside>
       </div>
     </div>
 
@@ -105,7 +100,10 @@
 
       <div class="block nickname-block">
         <div class="nickname-panel">
-          <label for="nicknameInput" class="nickname-label">Ваш ник</label>
+          <div class="nickname-head">
+            <label for="nicknameInput" class="nickname-label">Ваш ник</label>
+            <button type="button" id="chooseCat" aria-haspopup="dialog" disabled>Сменить котика</button>
+          </div>
           <div class="nickname-row">
             <input
               id="nicknameInput"
@@ -163,6 +161,14 @@
   </div>
 
 </div>
+
+<aside id="supportPrompt" aria-label="Поддержка сервера" aria-live="polite" hidden>
+  <div><strong>Понравилось смотреть вместе?</strong>
+    <span>Помогите оплатить сервер AniVmeste</span>
+  </div>
+  <button type="button" id="supportServer">Поддержать сервер</button>
+  <button type="button" id="dismissSupport" aria-label="Закрыть просьбу о поддержке">×</button>
+</aside>
 
 <div
   id="roomSupportModal"
@@ -247,6 +253,13 @@
   </div>
 </div>
 
+<dialog id="catPicker" aria-labelledby="catHeading">
+  <header><h2 id="catHeading">Выберите котика</h2>
+    <button id="closeCats" type="button" aria-label="Закрыть">×</button></header>
+  <p id="catStatus" role="status">Занятые котики отмечены серым</p>
+  <div id="catGrid"></div>
+  <button type="button" id="randomCat">Случайный котик</button>
+</dialog>
 <dialog id="chatConsent" aria-labelledby="rulesHeading" aria-describedby="rulesIntro" data-version="2">
   <header>
     <h2 id="rulesHeading">Правила чата AniVmeste</h2>
@@ -277,10 +290,12 @@
   </footer>
 </dialog>
 <script src="/socket.io/socket.io.js"></script>
-<script src="/chat.js?v=cats1"></script>
-<script src="/player.js?v=support1"></script>
+<script src="/cat-catalog.js?v=1"></script>
+<script src="/chat.js?v=cats3"></script>
+<script src="/player.js?v=cats3"></script>
 <script src="/nickname.js?v=1"></script>
-<script src="/room.js?v=cinema2"></script>
+<script src="/search-layout.js?v=1"></script>
+<script src="/room.js?v=cats3"></script>
 <script src="/solo-library.js?v=2"></script>
 
 </body>

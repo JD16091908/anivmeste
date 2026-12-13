@@ -16,7 +16,7 @@ const socket = solo ? null : io();
 
 if (solo) {
   document.getElementById('roomPage').classList.add('solo-mode');
-  document.querySelectorAll('.right-sidebar, #chatConsent, #copyLinkBtn, #hostBadge, #hostSearchHint, #syncStatus')
+  document.querySelectorAll('.right-sidebar, #chatConsent, #catPicker, #copyLinkBtn, #hostBadge, #hostSearchHint, #syncStatus')
     .forEach(element => element.remove());
 }
 
@@ -27,7 +27,7 @@ const USER_TIME_STALE_MS = 15000;
 const USER_KEY_STORAGE = 'anivmeste_user_key';
 
 const SEARCH_MIN_LENGTH = 2;
-const SEARCH_DEBOUNCE_MS = 300;
+const SEARCH_DEBOUNCE_MS = 230;
 const SEARCH_CLIENT_CACHE_TTL_MS = 3 * 60 * 1000;
 const SEARCH_CLIENT_CACHE_MAX = 70;
 
@@ -200,42 +200,40 @@ const supportCooldown = 7 * 24 * 60 * 60 * 1000;
 let supportTimer = null;
 let supportShownAt = 0;
 let supportPending = false;
-if (solo) {
-  supportPrompt.querySelector('span').textContent =
-    'Понравился просмотр? Можно помочь оплатить сервер Anivmeste.';
-}
+if (solo) supportPrompt.querySelector('strong').textContent = 'Понравился просмотр?';
 
 function hideSupportPrompt() {
   clearTimeout(supportTimer);
   supportTimer = null;
   supportPending = false;
   supportPrompt.hidden = true;
-  supportPrompt.classList.remove('is-floating');
+}
+
+function timeSupportPrompt() {
+  clearTimeout(supportTimer);
+  if (!supportPrompt.hidden && !document.hidden && !document.fullscreenElement &&
+      !supportPrompt.matches(':hover, :focus-within')) {
+    supportTimer = setTimeout(hideSupportPrompt, 20000);
+  }
 }
 
 function showPendingSupport() {
-  if (!supportPending || document.hidden || document.fullscreenElement) return;
+  if (!supportPrompt.hidden) return timeSupportPrompt();
+  if (!supportPending || document.hidden || document.fullscreenElement || player.ad ||
+      rulesDialog?.open || catPicker?.open || roomSupportModal?.getAttribute('aria-hidden') === 'false') return;
   supportPending = false;
   const lastShown = Math.max(supportShownAt, Number(safeLocalStorageGet(supportPromptKey)) || 0);
-  if (Date.now() - lastShown < supportCooldown || player.ad ||
-      rulesDialog?.open || roomSupportModal?.getAttribute('aria-hidden') === 'false') return;
-  if (solo && !player.paused) return;
-  if (!solo && (!synced || !currentState.playback.paused || pendingSelection || currentState.adUsersCount)) return;
+  if (Date.now() - lastShown < supportCooldown) return;
   supportPrompt.hidden = false;
-  if (supportPrompt.getBoundingClientRect().bottom > window.innerHeight) {
-    supportPrompt.classList.add('is-floating');
-  }
   supportShownAt = Date.now();
   safeLocalStorageSet(supportPromptKey, String(supportShownAt));
+  timeSupportPrompt();
 }
 
 function scheduleSupportPrompt() {
-  if (!supportPrompt.hidden || supportTimer !== null || supportPending) return;
-  supportTimer = setTimeout(() => {
-    supportTimer = null;
-    supportPending = true;
-    showPendingSupport();
-  }, 2000);
+  if (!supportPrompt.hidden) return;
+  supportPending = true;
+  showPendingSupport();
 }
 
 function openRoomSupportModal(event) {
@@ -527,7 +525,6 @@ function showPlaceholderUi(title = 'Ничего не выбрано', descripti
   if (!playerWrapper || !window.PlayerModule) return;
 
   currentLoadedEmbedUrl = null;
-  hideSupportPrompt();
   soloLibrary?.stop();
   window.PlayerModule.showPlaceholder(playerWrapper, {
     title,
@@ -587,9 +584,12 @@ function getTitleMatchWeight(item, query) {
 }
 
 function sortSearchResults(items, query = '') {
+  const corrected = russianLayout(query);
+  const rank = item => Math.min(getTitleMatchWeight(item, query),
+    corrected ? getTitleMatchWeight(item, corrected) + 0.5 : Infinity);
   return [...(items || [])].sort((a, b) => {
-    const matchA = getTitleMatchWeight(a, query);
-    const matchB = getTitleMatchWeight(b, query);
+    const matchA = rank(a);
+    const matchB = rank(b);
 
     if (matchA !== matchB) return matchA - matchB;
 
@@ -686,9 +686,12 @@ function renderAnimeResults(items) {
     return;
   }
 
-  const visibleItems = showAllSearchResults ? items : items.slice(0, 5);
-  const needToggle = items.length > 5;
-  const nextSignature = buildSearchSignature(items, showAllSearchResults);
+  const corrected = russianLayout(lastSearchQueryNormalized);
+  const showCorrection = corrected && (/[;[\]',.]/.test(lastSearchQueryNormalized) ||
+    items.some(item => getTitleMatchWeight(item, corrected) < 4));
+  const visibleItems = showAllSearchResults || showCorrection ? items : items.slice(0, 5);
+  const needToggle = !showCorrection && items.length > 5;
+  const nextSignature = lastSearchQueryNormalized + buildSearchSignature(items, showAllSearchResults);
 
   if (lastRenderedSearchSignature === nextSignature && animeList.innerHTML.trim()) {
     animeList.classList.add('visible');
@@ -701,6 +704,7 @@ function renderAnimeResults(items) {
   }
 
   animeList.innerHTML = `
+    ${showCorrection ? `<button type="button" class="search-results-toggle" id="useRussianLayout">В русской раскладке — «${escapeHtml(corrected)}»</button>` : ''}
     ${visibleItems.map((item) => `
       <button
         type="button"
@@ -724,7 +728,12 @@ function renderAnimeResults(items) {
   `;
 
   animeList.classList.add('visible');
+  animeList.scrollTop = 0;
   lastRenderedSearchSignature = nextSignature;
+  document.getElementById('useRussianLayout')?.addEventListener('click', () => {
+    searchInput.value = corrected;
+    triggerSearchNow(corrected);
+  });
 
   animeList.querySelectorAll('.search-result-item').forEach((button) => {
     button.disabled = !canControl();
@@ -762,7 +771,7 @@ function renderAnimeResults(items) {
 }
 
 async function fetchSearchResults(rawQuery, token) {
-  const normalizedQuery = normalizeSearchQuery(rawQuery);
+  const normalizedQuery = rawQuery.trim().toLowerCase();
   const cached = getClientCachedSearch(normalizedQuery);
 
   if (cached) {
@@ -808,7 +817,7 @@ async function fetchSearchResults(rawQuery, token) {
 
 async function triggerSearchNow(rawQuery) {
   const value = String(rawQuery || '').trim();
-  const normalized = normalizeSearchQuery(value);
+  const normalized = russianLayout(value) || normalizeSearchQuery(value);
 
   if (!value || normalized.length < SEARCH_MIN_LENGTH) return;
   if (!canControl()) return;
@@ -834,7 +843,7 @@ function reopenSearchDropdownFromInput() {
   if (!searchInput || !canControl()) return;
 
   const rawQuery = String(searchInput.value || '').trim();
-  const normalizedQuery = normalizeSearchQuery(rawQuery);
+  const normalizedQuery = rawQuery.toLowerCase();
 
   if (!rawQuery || normalizedQuery.length < SEARCH_MIN_LENGTH) return;
 
@@ -874,7 +883,7 @@ if (!window.AnivmesteDebounce) {
 
 const debouncedSearchAnime = window.AnivmesteDebounce(async (query) => {
   const rawQuery = String(query || '').trim();
-  const normalizedQuery = normalizeSearchQuery(rawQuery);
+  const normalizedQuery = russianLayout(rawQuery) || normalizeSearchQuery(rawQuery);
 
   if (!rawQuery || normalizedQuery.length < SEARCH_MIN_LENGTH) {
     latestSearchToken += 1;
@@ -1005,9 +1014,63 @@ const watchStates = {
   waiting: ['Ожидает', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2']
 };
 
+const catPicker = document.getElementById('catPicker');
+const chooseCat = document.getElementById('chooseCat');
+let ownStyle;
+let catSignature = '';
+
+function updateCats(users) {
+  const signature = JSON.stringify([ownStyle, ...users.map(u => [u.chatStyle, u.catId])]);
+  if (signature === catSignature) return;
+  catSignature = signature;
+  const own = users.find(u => u.chatStyle === ownStyle);
+  if (!own || !Number.isInteger(own.catId)) return;
+  chooseCat.disabled = false;
+  chooseCat.replaceChildren(ChatModule.catIcon(own.catId, 30), 'Сменить котика');
+  chooseCat.title = catCatalog[own.catId][0];
+  const taken = new Set(users.map(u => u.catId));
+  document.querySelectorAll('#catGrid button').forEach((btn, i) => {
+    const mine = i === own.catId;
+    btn.disabled = taken.has(i);
+    btn.setAttribute('aria-pressed', String(mine));
+    btn.title = catCatalog[i][0] + (mine ? ' — ваш котик' : btn.disabled ? ' — занят' : '');
+  });
+  document.getElementById('randomCat').disabled = taken.size >= catCatalog.length;
+  const avatars = new Map(users.map(u => [u.chatStyle, u.catId]));
+  chatMessages.querySelectorAll('.chat-entry').forEach(row => {
+    const id = avatars.get(Number(row.dataset.style));
+    if (id != null && row.firstChild.title !== catCatalog[id][0]) {
+      row.firstChild.replaceWith(ChatModule.catIcon(id));
+    }
+  });
+}
+
+function bindCats() {
+  const grid = document.getElementById('catGrid');
+  const status = document.getElementById('catStatus');
+  const change = catId => socket.emit('change-cat', { roomId, catId });
+  catCatalog.forEach(([label], i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.append(ChatModule.catIcon(i, 50), label);
+    button.onclick = () => change(i);
+    grid.append(button);
+  });
+  chooseCat.onclick = () => {
+    status.textContent = 'Занятые котики отмечены серым';
+    catPicker.showModal();
+  };
+  document.getElementById('closeCats').onclick = () => catPicker.close();
+  document.getElementById('randomCat').onclick = () => change('random');
+  catPicker.addEventListener('close', showPendingSupport);
+  socket.on('cat-saved', () => catPicker.close());
+  socket.on('cat-error', () => { status.textContent = 'Котик уже занят. Выберите другого.'; });
+}
+
 function renderUsers(users) {
   if (!usersList || solo) return;
   if (Array.isArray(users)) {
+    updateCats(users);
     latestRoomUsers = users.slice().sort((a, b) => Number(b.isHost) - Number(a.isHost));
     document.getElementById('viewerCount').textContent = latestRoomUsers.length;
   }
@@ -1025,7 +1088,7 @@ function renderUsers(users) {
     const time = state === 'waiting' ? '00:00' : formatWatchTime(Number(user.currentTime || 0) + elapsed);
     const name = escapeHtml(String(user.username || 'Гость'));
     return `<div class="watch-row" role="listitem">
-      <div class="watch-name">${user.isHost ? `<span class="watch-host" title="Хост" role="img" aria-label="Хост">${hostIcon}</span>` : ''}<bdi>${name}</bdi></div>
+      <div class="watch-name">${ChatModule.catIcon(user.catId, 23).outerHTML}${user.isHost ? `<span class="watch-host" title="Хост" role="img" aria-label="Хост">${hostIcon}</span>` : ''}<bdi>${name}</bdi></div>
       <span class="watch-status ${state}">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>${label}
       </span>
@@ -1099,7 +1162,6 @@ function correct(force = false) {
 }
 
 function mount(state) {
-  hideSupportPrompt();
   currentLoadedEmbedUrl = state.embedUrl;
   player.mountIframe(document.getElementById('playerWrapper'), {
     src: state.embedUrl, title: state.title
@@ -1176,11 +1238,7 @@ function receive(state, initial = false) {
   const internal = pendingSelection && state.embedUrl === pendingSelection.embedUrl && !initial;
   const wasLocked = currentState.adUsersCount > 0;
   currentState = state;
-  if (initial || changed || !state.playback.paused || state.adUsersCount || state.reason === 'seek') {
-    hideSupportPrompt();
-  } else if (state.endedTogether) {
-    scheduleSupportPrompt();
-  }
+  if (!initial && state.endedTogether) scheduleSupportPrompt();
   if (changed || initial) renderUsers();
   receivedAt = performance.now();
   if (initial) {
@@ -1230,23 +1288,20 @@ function reportAd(active) {
 
 function sendSample(detail) {
   const now = performance.now();
-  if (detail.action === 'tick' && now - lastTick < 1200) return;
+  if (detail.action === 'tick' && !detail.nearEnd && now - lastTick < 1200) return;
   lastTick = now;
   socket.emit('player-control', {
     roomId, media: currentState.media, version: currentState.version,
-    action: detail.action, currentTime: detail.time, ended: detail.ended
+    action: detail.action, currentTime: detail.time, ended: detail.ended, nearEnd: detail.nearEnd
   });
 }
 
 function bindPlayerEvents() {
-  if (solo) {
-    window.addEventListener('player:selection', hideSupportPrompt);
-    window.addEventListener('player:sample', ({ detail }) => {
-      if (detail.ended) scheduleSupportPrompt();
-      else if (!detail.paused || detail.action === 'seek') hideSupportPrompt();
-    });
-    return;
-  }
+  window.addEventListener('player:sample', ({ detail }) => {
+    if (detail.ended || detail.nearEnd) scheduleSupportPrompt();
+  });
+  window.addEventListener('player:advert', showPendingSupport);
+  if (solo) return;
   window.addEventListener('player:advert', e => reportAd(e.detail));
   window.addEventListener('player:selection', onSelection);
   window.addEventListener('player:ready', () => {
@@ -1290,12 +1345,16 @@ function bindSocketEvents() {
   socket.on('connect', () => socket.emit('join-room', { roomId, username, userKey }));
   socket.on('disconnect', () => {
     hideSupportPrompt();
+    catPicker.close();
+    chooseCat.disabled = true;
+    catSignature = '';
     synced = isHost = false;
     updateControlState();
     statusLine.textContent = 'Соединение потеряно';
   });
   socket.on('join-error', ({ message }) => sys(message));
   socket.on('sync-state', state => {
+    ownStyle = state.chatStyle;
     receive(state, true);
     rulesCompatible = state.rulesVersion === rulesVersion;
     if (!rulesCompatible) sys('Правила чата изменились. Обновите страницу для отправки сообщений.');
@@ -1306,7 +1365,7 @@ function bindSocketEvents() {
 
   socket.on('system-message', ({ text }) => sys(text));
 
-  socket.on('chat-message', ({ username: author, message, time, chatStyle, isSelf }) => {
+  socket.on('chat-message', ({ username: author, message, time, chatStyle, catId, isSelf }) => {
     if (!chatMessages || !window.ChatModule) return;
 
     const isSelfMessage = isSelf === true;
@@ -1314,6 +1373,7 @@ function bindSocketEvents() {
     window.ChatModule.appendMessage(chatMessages, {
       username: author,
       chatStyle,
+      catId,
       message,
       time,
       isSelf: isSelfMessage
@@ -1324,6 +1384,7 @@ function bindSocketEvents() {
 }
 
 function bindChatEvents() {
+  bindCats();
   const check = document.getElementById('agreeRules');
   const accept = document.getElementById('acceptRules');
   const cancel = document.getElementById('cancelRules');
@@ -1393,6 +1454,10 @@ function bindUiEvents() {
   if (!solo) bindChatEvents();
   document.addEventListener('fullscreenchange', showPendingSupport);
   document.addEventListener('visibilitychange', showPendingSupport);
+  rulesDialog?.addEventListener('close', showPendingSupport);
+  for (const event of ['pointerenter', 'pointerleave', 'focusin', 'focusout']) {
+    supportPrompt.addEventListener(event, () => requestAnimationFrame(timeSupportPrompt));
+  }
   document.getElementById('dismissSupport')?.addEventListener('click', hideSupportPrompt);
   document.getElementById('supportServer')?.addEventListener('click', openRoomSupportModal);
   window.addEventListener('pointerdown', () => {
@@ -1461,7 +1526,7 @@ function bindUiEvents() {
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      if (roomPage.classList.contains('cinema-mode') && !rulesDialog?.open && roomSupportModal?.classList.contains('hidden')) {
+      if (roomPage.classList.contains('cinema-mode') && !rulesDialog?.open && !catPicker?.open && roomSupportModal?.classList.contains('hidden')) {
         cinemaModeBtn.click();
       }
       if (roomSupportModal && !roomSupportModal.classList.contains('hidden')) {
@@ -1488,7 +1553,16 @@ function bindUiEvents() {
   }
 
   if (searchInput) {
-    searchInput.addEventListener('input', () => debouncedSearchAnime(searchInput.value));
+    searchInput.addEventListener('input', () => {
+      latestSearchToken++;
+      activeSearchAbortController?.abort();
+      clearSearchResultsUi();
+      const value = searchInput.value;
+      const corrected = russianLayout(value);
+      searchStatus.textContent = corrected && /[;[\]',.]/.test(value)
+        ? 'Ищем также «' + corrected + '»' : '';
+      debouncedSearchAnime(value);
+    });
     searchInput.addEventListener('click', () => reopenSearchDropdownFromInput());
     searchInput.addEventListener('focus', () => reopenSearchDropdownFromInput());
 
@@ -1501,6 +1575,7 @@ function bindUiEvents() {
 
       if (event.key === 'Enter') {
         event.preventDefault();
+        debouncedSearchAnime.cancel();
         triggerSearchNow(searchInput.value);
       }
     });

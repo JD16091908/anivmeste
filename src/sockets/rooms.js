@@ -1,4 +1,5 @@
 const { isKodikOrigin } = require('../services/kodik');
+const catCatalog = require('../../public/cat-catalog');
 const rooms = new Map();
 // roomId -> {
 //   users: Map(userKey -> user),
@@ -135,6 +136,8 @@ function buildUsersList(room) {
 
   return [...room.users.values()].map((user) => ({
     username: user.username,
+    chatStyle: user.style.chatStyle,
+    catId: user.style.catId,
     isHost: user.userKey === room.hostKey,
     hostIsOnline,
     currentTime: normalizeTime(user.currentTime, 0),
@@ -198,9 +201,23 @@ function safeEmbed(value) {
 }
 
 // Keep a room-local style across renames and short disconnects.
+function availableCats(room) {
+  const taken = new Set([...room.users.values()].map(user => user.style.catId));
+  return catCatalog.map((_, index) => index).filter(index => !taken.has(index));
+}
+
+function randomCat(available) {
+  return available[Math.floor(Math.random() * available.length)] ?? Math.floor(Math.random() * catCatalog.length);
+}
+
 function chatStyleFor(room, key) {
   const styles = room.chatStyles;
-  if (styles.has(key)) return styles.get(key);
+  const available = availableCats(room);
+  if (styles.has(key)) {
+    const saved = styles.get(key);
+    if (available.length && !available.includes(saved.catId)) saved.catId = randomCat(available);
+    return saved;
+  }
   if (styles.size >= 256) {
     for (const previous of styles.keys()) {
       if (!room.users.has(previous)) {
@@ -209,11 +226,12 @@ function chatStyleFor(room, key) {
       }
     }
   }
-  const used = new Set(styles.values());
+  const used = new Set([...styles.values()].map(style => style.chatStyle));
   let slot = 0;
   while (used.has(slot)) slot++;
-  styles.set(key, slot);
-  return slot;
+  const style = { chatStyle: slot, catId: randomCat(available) };
+  styles.set(key, style);
+  return style;
 }
 
 const CHAT_RULES_VERSION = 2;
@@ -223,7 +241,8 @@ function registerRoomSockets(io) {
     let id, key, room;
     let acceptedRules = false;
     const sync = () => socket.emit('sync-state', {
-      ...snapshot(room), isHost: key === room.hostKey, rulesVersion: CHAT_RULES_VERSION
+      ...snapshot(room), isHost: key === room.hostKey, rulesVersion: CHAT_RULES_VERSION,
+      chatStyle: room.users.get(key).style.chatStyle
     });
 
     socket.on('join-room', data => {
@@ -238,7 +257,7 @@ function registerRoomSockets(io) {
       clearRoomCleanup(room);
       socket.join(id);
       room.users.set(key, {
-        chatStyle: chatStyleFor(room, key),
+        style: chatStyleFor(room, key),
         socketId: socket.id, userKey: key, username: sanitizeUsername(data.username),
         currentTime: 0, paused: true, timeUpdatedAt: Date.now()
       });
@@ -257,6 +276,17 @@ function registerRoomSockets(io) {
     }
 
     listen('request-sync', sync);
+    listen('change-cat', (data, user) => {
+      const available = availableCats(room);
+      const id = data.catId === 'random' && available.length ? randomCat(available) : data.catId;
+      if (!available.includes(id)) {
+        socket.emit('cat-error');
+        return;
+      }
+      user.style.catId = id;
+      emitUsers(io, data.roomId, room);
+      socket.emit('cat-saved');
+    });
     listen('change-username', (data, user) => {
       user.username = sanitizeUsername(data.username);
       emitUsers(io, id, room);
@@ -306,7 +336,7 @@ function registerRoomSockets(io) {
         currentTime: data.currentTime,
         paused: data.action === 'pause' || (data.action !== 'play' && room.state.playback.paused)
       });
-      const endedTogether = data.action === 'pause' && data.ended === true && room.users.size >= 2;
+      const endedTogether = (data.action === 'pause' && data.ended === true) || data.nearEnd === true;
       publish(io, id, room, data.action, endedTogether);
     });
     listen('viewer-ad-state', data => {
@@ -321,7 +351,7 @@ function registerRoomSockets(io) {
       const message = String(data.message || '').trim().slice(0, 300);
       if (!message || !acceptedRules || data.rulesVersion !== CHAT_RULES_VERSION) return;
       const entry = {
-        username: user.username, message, chatStyle: user.chatStyle,
+        username: user.username, message, ...user.style,
         time: new Date().toLocaleTimeString('ru-RU', {
           timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit'
         })

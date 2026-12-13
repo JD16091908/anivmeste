@@ -1,11 +1,12 @@
 window.PlayerModule = (() => {
-  let frame, origin, ready, ad, paused, time, stamp;
+  let frame, origin, ready, ad, paused, time, stamp, duration;
   const emit = (type, detail) => window.dispatchEvent(new CustomEvent('player:' + type, { detail }));
   function reset() {
     frame = null;
     ready = ad = false;
     paused = true;
     time = 0;
+    duration = 0;
     stamp = performance.now();
   }
   reset();
@@ -102,10 +103,13 @@ window.PlayerModule = (() => {
         delete change.link;
         change.season = value;
       }
+      if (/episode|season|video/.test(name)) duration = 0;
       emit('selection', change);
       return;
     }
     const action = name.replace(/^video_/, '');
+    const length = Number(value?.duration ?? (/^duration(_update|change)?$/.test(action) ? value : 0));
+    if (Number.isFinite(length) && length > 0) duration = length;
     if (!['play','pause','end','ended','seek','seeked','time_update','timeupdate','time','current_time'].includes(action)) return;
     const number = typeof value === 'object'
       ? value.time ?? value.currentTime ?? value.current_time ?? value.seconds ?? value.position
@@ -120,7 +124,13 @@ window.PlayerModule = (() => {
       : action.startsWith('seek') || Math.abs(previous - time) > 1.5 ? 'seek' : 'tick';
     if (control === 'play' || control === 'pause') paused = control === 'pause';
     ready = true;
-    emit('sample', { action: control, time, paused, ended: action === 'end' || action === 'ended' });
+    const ended = action === 'end' || action === 'ended';
+    // Some embeds advance straight to the next episode without an end message.
+    // Never use the duration estimate to pause or seek a shared player.
+    const nearEnd = valid && duration > 30 && Math.abs(time - duration) <= 1 &&
+      !action.startsWith('seek') && action !== 'play';
+    if (ended || nearEnd) duration = 0;
+    emit('sample', { action: control, time, paused, ended, nearEnd });
   });
 
   return {

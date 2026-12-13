@@ -1,5 +1,7 @@
 const KODIK_TOKEN = String(process.env.KODIK_TOKEN || '').trim();
 const KODIK_API_BASE = 'https://kodik-api.com';
+const russianLayout = require('../../public/search-layout');
+const aliases = require('../../search-aliases.json');
 
 const CACHE_TTL = 10 * 60 * 1000;
 const searchCache = new Map();
@@ -263,14 +265,22 @@ function dedupe(items) {
 }
 
 async function searchAnime(query) {
-  const cacheKey = normalize(query);
+  const cacheKey = query.trim().toLowerCase();
   const cached = searchCache.get(cacheKey);
 
   if (cached && Date.now() - cached.time < CACHE_TTL) {
     return cached.data;
   }
 
-  const queries = getSearchQueries(query);
+  const corrected = russianLayout(query);
+  const base = corrected || query;
+  const aliasKey = normalize(base).replace(/ /g, '');
+  const variants = Object.hasOwn(aliases, aliasKey) ? aliases[aliasKey] : [];
+  const queries = [...new Set([
+    ...getSearchQueries(query),
+    ...(corrected ? getSearchQueries(corrected) : []),
+    ...variants.slice(0, 3)
+  ])];
 
   const responses = await Promise.allSettled(
     queries.map(q =>
@@ -283,17 +293,10 @@ async function searchAnime(query) {
     )
   );
 
-  const raw = [];
-
-  for (const response of responses) {
-    if (response.status === 'fulfilled' && Array.isArray(response.value?.results)) {
-      raw.push(...response.value.results);
-    }
-  }
-
-  const mapped = raw
-    .map(item => mapSearchItem(item, query))
-    .filter(item => item.score > 0);
+  const mapped = responses.flatMap((response, i) => {
+    if (response.status !== 'fulfilled' || !Array.isArray(response.value?.results)) return [];
+    return response.value.results.map(item => mapSearchItem(item, queries[i]));
+  }).filter(item => item.score > 0);
 
   const result = dedupe(mapped)
     .sort((a, b) => {
