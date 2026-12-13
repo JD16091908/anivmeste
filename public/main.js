@@ -122,7 +122,7 @@ function setupHomeActions() {
   };
 
   const goSoloRoom = () => {
-    redirectToRoom('solo', getUsername());
+    window.location.assign('/room/solo');
   };
 
   createRoomBtn.addEventListener('click', (event) => {

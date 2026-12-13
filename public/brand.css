@@ -99,7 +99,7 @@ button, input { font-family: inherit; }
   min-height:56px;border-radius:15px;border:1px solid #ffffff24;
   background:#272239;color:white;font-size:16px;flex:1;
 }
-.choices #createRoomBtn {flex:1.2;background:linear-gradient(110deg,#8551ed,#a05de2);box-shadow:0 8px 32px #8140ec33}
+.choices #createRoomBtn {background:linear-gradient(110deg,#8551ed,#a05de2);box-shadow:0 8px 32px #8140ec33}
 .steps {display:grid;grid-template-columns:repeat(3,1fr);padding:32px 0 12px;border-top:1px solid var(--line)}
 .steps article {justify-content:center;gap:16px}
 .steps article+article {border-left:1px solid var(--line)}
@@ -181,4 +181,36 @@ button, input { font-family: inherit; }
 @media(min-width:781px) {
   .premiere h1 {align-self:end}
   .premiere > p {align-self:center}
+}
+
+.solo-mode .room-layout-centered {
+  min-height:0;
+  align-content:start;
+  grid-template-columns:minmax(0,1fr);
+  grid-template-areas:"search" "player" "selected";
+  max-width:clamp(640px, calc((100dvh - 174px) * 16 / 9 + 24px), 1680px);
+  margin-inline:auto;
+  padding:10px 12px;
+  gap:10px;
+}
+.solo-mode .center-search-panel {padding:0;background:none;border:0;box-shadow:none}
+.solo-mode .center-search-head,
+.solo-mode .center-search-panel::before,
+.solo-mode .center-search-status:empty {display:none}
+.solo-mode.cinema-mode .center-search-panel,
+.solo-mode.cinema-mode .selected-anime-panel {display:none}
+.solo-mode.cinema-mode .room-layout-centered {
+  grid-template-areas:"player";
+  max-width:max(480px, calc((100dvh - 100px) * 16 / 9 + 24px));
+}
+.solo-mode.cinema-mode #cinemaModeBtn {background:#663ab3}
+@media(max-width:1200px) {
+  .solo-mode .top-bar {display:flex;flex-wrap:nowrap;gap:6px;padding:8px;justify-content:space-between}
+  .solo-mode .top-center {display:none}
+  .solo-mode .top-actions {display:flex;gap:6px;width:auto;flex-wrap:nowrap}
+  .solo-mode #cinemaModeBtn,.solo-mode #supportRoomBtn {width:auto;padding-inline:12px}
+}
+@media(max-width:600px) {
+  .solo-mode #supportRoomBtn {font-size:0;gap:0}
+  .solo-mode .room-layout-centered {padding:8px;gap:8px}
 }

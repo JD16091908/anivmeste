@@ -1,5 +1,3 @@
-const socket = io();
-
 const CONFIG = window.AnivmesteConfig || {};
 const SUPPORT_CONFIG = CONFIG.support || {};
 const BOOSTY_URL = SUPPORT_CONFIG.boostyUrl || '#';
@@ -10,6 +8,15 @@ if (window.location.pathname === '/room.html') {
 }
 
 const roomId = decodeURIComponent(window.location.pathname.split('/room/')[1] || '');
+
+const solo = roomId === 'solo';
+const socket = solo ? null : io();
+
+if (solo) {
+  document.getElementById('roomPage').classList.add('solo-mode');
+  document.querySelectorAll('.right-sidebar, #chatConsent, #copyLinkBtn, #hostBadge, #hostSearchHint, #syncStatus')
+    .forEach(element => element.remove());
+}
 
 const SEARCH_ENDPOINTS = ['/api/kodik/search', '/api/yummy/search'];
 const SELECT_ENDPOINTS = ['/api/kodik/anime/by-selection', '/api/yummy/anime/by-selection'];
@@ -24,7 +31,7 @@ const SEARCH_CLIENT_CACHE_MAX = 70;
 
 const clientSearchCache = new Map();
 
-let username = window.AniNick.enter(roomId);
+let username = solo ? '' : window.AniNick.enter(roomId);
 let isHost = false;
 let selectedAnime = null;
 let latestSearchToken = 0;
@@ -39,7 +46,7 @@ let lastRenderedSearchSignature = '';
 let currentLoadedEmbedUrl = null;
 let roomSupportCloseTimer = null;
 let isUsersPanelOpen = false;
-const userKey = getOrCreateUserKey();
+const userKey = solo ? null : getOrCreateUserKey();
 
 const hostBadge = document.getElementById('hostBadge');
 const usersList = document.getElementById('usersList');
@@ -69,7 +76,7 @@ const roomSupportBoostyLink = document.getElementById('roomSupportBoostyLink');
 const roomSupportDonationAlertsLink = document.getElementById('roomSupportDonationAlertsLink');
 
 function updateRoomDocumentMeta(currentRoomId) {
-  const title = currentRoomId === 'solo' ? 'Одиночный просмотр' : 'Комната просмотра';
+  const title = currentRoomId === 'solo' ? 'Просмотр' : 'Комната просмотра';
   document.title = `${title} — Anivmeste`;
 
   const roomTitleEl = document.getElementById('roomTitle');
@@ -236,15 +243,6 @@ function closeRoomSupportModal(event) {
 
 function canControl() {
   return roomId === 'solo' || isHost;
-}
-
-function getMoscowTimeString() {
-  return new Intl.DateTimeFormat('ru-RU', {
-    timeZone: 'Europe/Moscow',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  }).format(new Date());
 }
 
 function sys(text) {
@@ -433,8 +431,7 @@ function updateControlState() {
 
   if (hostBadge) {
     hostBadge.classList.toggle('is-host', canControl() && !solo);
-    hostBadge.innerHTML = solo ? viewerIcon + ' Соло' :
-      canControl() ? hostIcon + ' Хост' : viewerIcon + ' Зритель';
+    hostBadge.innerHTML = canControl() ? hostIcon + ' Хост' : viewerIcon + ' Зритель';
   }
 
   animeList?.querySelectorAll('button').forEach((button) => {
@@ -903,6 +900,11 @@ async function selectAnime(item) {
 
     updateSelectedAnimeInfoContent(selectedAnime);
     launchEpisode(context.episode, selectedAnime);
+    if (solo) {
+      searchStatus.textContent = '';
+      document.title = selectedAnime.title + ' — AniVmeste';
+      searchInput.blur();
+    }
   } catch (error) {
     if (String(error?.message || '').includes('ANIME_BLOCKED_BY_COUNTRY')) {
       showBlockedAnimeMessage();
@@ -1006,7 +1008,6 @@ function initializeRoomSupportModal() {
 }
 
 const player = window.PlayerModule;
-const solo = roomId === 'solo';
 const statusLine = document.getElementById('syncStatus');
 let currentState = { version: -1, media: 0 };
 let synced = false;
@@ -1203,10 +1204,10 @@ function bindPlayerEvents() {
 }
 
 const rulesDialog = document.getElementById('chatConsent');
-const rulesVersion = Number(rulesDialog.dataset.version);
+const rulesVersion = Number(rulesDialog?.dataset.version);
 const consentKey = 'anivmeste_chat_rules_v' + rulesVersion + '_' + userKey;
-let rulesAccepted = safeLocalStorageGet(consentKey) === 'yes';
-let rulesCompatible = solo;
+let rulesAccepted = !solo && safeLocalStorageGet(consentKey) === 'yes';
+let rulesCompatible = false;
 
 function confirmRules() {
   if (rulesAccepted && synced && rulesCompatible && !solo) {
@@ -1254,93 +1255,7 @@ function bindSocketEvents() {
   });
 }
 
-function bindUiEvents() {
-  window.addEventListener('pointerdown', () => {
-    unlockAudioContext();
-  });
-
-  window.addEventListener('keydown', () => {
-    unlockAudioContext();
-  });
-
-  document.addEventListener('click', (event) => {
-    const withinSearch = event.target.closest('.anime-search-section, .center-search-panel');
-    if (!withinSearch) hideSearchResultsUi();
-
-  });
-
-  if (copyLinkBtn) {
-    copyLinkBtn.addEventListener('click', async () => {
-      const inviteUrl = `${window.location.origin}/room/${encodeURIComponent(roomId)}`;
-
-      try {
-        await navigator.clipboard.writeText(inviteUrl);
-        sys('Ссылка скопирована');
-      } catch {
-        window.prompt('Скопируйте ссылку:', inviteUrl);
-      }
-    });
-  }
-
-  if (cinemaModeBtn) {
-    cinemaModeBtn.addEventListener('click', () => {
-      roomPage?.classList.toggle('cinema-mode');
-    });
-  }
-
-  if (supportRoomBtn) {
-    supportRoomBtn.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openRoomSupportModal(event);
-    });
-  }
-
-  if (roomSupportModalBackdrop) {
-    roomSupportModalBackdrop.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      closeRoomSupportModal(event);
-    });
-  }
-
-  if (closeRoomSupportModalBtn) {
-    closeRoomSupportModalBtn.addEventListener('click', closeRoomSupportModal);
-  }
-
-  if (roomSupportModal) {
-    roomSupportModal.addEventListener('click', (event) => {
-      if (event.target === roomSupportModal) {
-        closeRoomSupportModal(event);
-      }
-    });
-  }
-
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      if (roomSupportModal && !roomSupportModal.classList.contains('hidden')) {
-        closeRoomSupportModal(event);
-      }
-
-    }
-  });
-
-  if (toggleUsersPanelBtn) {
-    toggleUsersPanelBtn.addEventListener('click', () => {
-      setUsersPanelOpen(!isUsersPanelOpen);
-    });
-  }
-
-  if (saveNicknameBtn) {
-    saveNicknameBtn.addEventListener('click', saveNickname);
-  }
-
-  if (nicknameInput) {
-    nicknameInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') saveNickname();
-    });
-  }
-
+function bindChatEvents() {
   const check = document.getElementById('agreeRules');
   const accept = document.getElementById('acceptRules');
   const cancel = document.getElementById('cancelRules');
@@ -1389,26 +1304,12 @@ function bindUiEvents() {
         showRules(true);
         return;
       }
-      if (!solo && !synced) return;
+      if (!synced) return;
 
       unlockAudioContext();
       playChatSound();
 
-      if (roomId !== 'solo') {
-        socket.emit('chat-message', {
-          rulesVersion,
-          roomId,
-          username,
-          message
-        });
-      } else if (window.ChatModule && chatMessages) {
-        window.ChatModule.appendMessage(chatMessages, {
-          username,
-          message,
-          time: getMoscowTimeString(),
-          isSelf: true
-        });
-      }
+      socket.emit('chat-message', { rulesVersion, roomId, username, message });
 
       chatInput.value = '';
       chatInput.focus();
@@ -1416,6 +1317,103 @@ function bindUiEvents() {
 
     chatInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing && !event.repeat) sendBtn.click();
+    });
+  }
+}
+
+function bindUiEvents() {
+  if (!solo) bindChatEvents();
+  window.addEventListener('pointerdown', () => {
+    unlockAudioContext();
+  });
+
+  window.addEventListener('keydown', () => {
+    unlockAudioContext();
+  });
+
+  document.addEventListener('click', (event) => {
+    const withinSearch = event.target.closest('.anime-search-section, .center-search-panel');
+    if (!withinSearch) hideSearchResultsUi();
+
+  });
+
+  if (copyLinkBtn) {
+    copyLinkBtn.addEventListener('click', async () => {
+      const inviteUrl = `${window.location.origin}/room/${encodeURIComponent(roomId)}`;
+
+      try {
+        await navigator.clipboard.writeText(inviteUrl);
+        sys('Ссылка скопирована');
+      } catch {
+        window.prompt('Скопируйте ссылку:', inviteUrl);
+      }
+    });
+  }
+
+  if (cinemaModeBtn) {
+    cinemaModeBtn.addEventListener('click', () => {
+      const active = roomPage.classList.toggle('cinema-mode');
+      cinemaModeBtn.setAttribute('aria-pressed', String(active));
+      if (solo) {
+        cinemaModeBtn.title = active ? 'Показать поиск' : 'Режим кинотеатра';
+        window.scrollTo(0, 0);
+      }
+    });
+  }
+
+  if (supportRoomBtn) {
+    supportRoomBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openRoomSupportModal(event);
+    });
+  }
+
+  if (roomSupportModalBackdrop) {
+    roomSupportModalBackdrop.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRoomSupportModal(event);
+    });
+  }
+
+  if (closeRoomSupportModalBtn) {
+    closeRoomSupportModalBtn.addEventListener('click', closeRoomSupportModal);
+  }
+
+  if (roomSupportModal) {
+    roomSupportModal.addEventListener('click', (event) => {
+      if (event.target === roomSupportModal) {
+        closeRoomSupportModal(event);
+      }
+    });
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (solo && roomPage.classList.contains('cinema-mode') && roomSupportModal?.classList.contains('hidden')) {
+        cinemaModeBtn.click();
+      }
+      if (roomSupportModal && !roomSupportModal.classList.contains('hidden')) {
+        closeRoomSupportModal(event);
+      }
+
+    }
+  });
+
+  if (toggleUsersPanelBtn) {
+    toggleUsersPanelBtn.addEventListener('click', () => {
+      setUsersPanelOpen(!isUsersPanelOpen);
+    });
+  }
+
+  if (saveNicknameBtn) {
+    saveNicknameBtn.addEventListener('click', saveNickname);
+  }
+
+  if (nicknameInput) {
+    nicknameInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') saveNickname();
     });
   }
 
@@ -1470,8 +1468,14 @@ function initRoomPage() {
   updateControlState();
   updateSelectedAnimeInfoContent(null);
   showPlaceholderUi('Ничего не выбрано', isHost ? 'Выберите аниме' : 'Хост пока не запустил тайтл');
-  renderUsers([]);
-  startUsersRenderTicker();
+  if (solo) {
+    searchInput.setAttribute('aria-label', 'Поиск аниме');
+    cinemaModeBtn.setAttribute('aria-pressed', 'false');
+    if (window.matchMedia('(pointer: fine)').matches) searchInput.focus();
+  } else {
+    renderUsers([]);
+    startUsersRenderTicker();
+  }
 
 }
 
