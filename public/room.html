@@ -25,7 +25,7 @@
   <link rel="icon" type="image/png" href="/mascot-icon.png">
   <link rel="apple-touch-icon" href="/mascot-icon.png">
   <meta name="theme-color" content="#100e1c">
-  <link rel="stylesheet" href="/brand.css?v=solo2">
+  <link rel="stylesheet" href="/brand.css?v=support1">
 </head>
 <body>
 
@@ -93,6 +93,11 @@
       <div class="player-shell player-shell-raised">
         <div class="player-wrapper" id="playerWrapper"></div>
         <div id="syncStatus" role="status"></div>
+        <aside id="supportPrompt" aria-label="Поддержка сервера" hidden>
+          <span>Понравилось смотреть вместе? Можно помочь оплатить сервер Anivmeste.</span>
+          <button type="button" id="supportServer">Поддержать сервер</button>
+          <button type="button" id="dismissSupport" aria-label="Закрыть просьбу о поддержке">×</button>
+        </aside>
       </div>
     </div>
 
@@ -273,9 +278,9 @@
 </dialog>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/chat.js?v=cats1"></script>
-<script src="/player.js?v=sync2"></script>
+<script src="/player.js?v=support1"></script>
 <script src="/nickname.js?v=1"></script>
-<script src="/room.js?v=solo3"></script>
+<script src="/room.js?v=support1"></script>
 
 </body>
 </html>

@@ -94,11 +94,22 @@ button, input { font-family: inherit; }
   color:white;background:transparent;border:0;box-shadow:none;outline:none;
   padding:0;height:54px;min-width:0;flex:1;font-size:16px;font-weight:550;
 }
-.choices {gap:12px;margin-top:15px}
+.choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:15px}
 .choices button {
-  min-height:56px;border-radius:15px;border:1px solid #ffffff24;
-  background:#272239;color:white;font-size:16px;flex:1;
+  min-height:56px;height:100%;padding:6px;line-height:1.25;
+  border-radius:15px;border:1px solid #ffffff24;
+  background:#272239;color:white;font-size:16px;
 }
+.choices svg {flex:none}
+.choices button:hover {transform:none}
+.choices button:focus-visible {outline:2px solid #ffe1f1;outline-offset:-4px}
+.choices #soloWatchBtn {
+  background:linear-gradient(110deg,#352951,#2b2344);
+  border-color:#8063b8;
+  box-shadow:inset 0 1px 0 #ffffff12;
+}
+.choices #soloWatchBtn svg {color:#d2baff}
+.choices #soloWatchBtn:hover {border-color:#b99af7}
 .choices #createRoomBtn {background:linear-gradient(110deg,#8551ed,#a05de2);box-shadow:0 8px 32px #8140ec33}
 .steps {display:grid;grid-template-columns:repeat(3,1fr);padding:32px 0 12px;border-top:1px solid var(--line)}
 .steps article {justify-content:center;gap:16px}
@@ -204,6 +215,36 @@ button, input { font-family: inherit; }
   max-width:max(480px, calc((100dvh - 100px) * 16 / 9 + 24px));
 }
 .solo-mode.cinema-mode #cinemaModeBtn {background:#663ab3}
+#supportPrompt:not([hidden]) {
+  display:grid;
+  grid-template-columns:1fr auto auto;
+  gap:8px;
+  align-items:center;
+  background:#211b35;
+  border:1px solid #b69aff30;
+  border-radius:14px;
+  padding:10px 8px 10px 16px;
+  font-size:14px;
+  line-height:1.5;
+  color:#e4dcf6;
+}
+#supportPrompt button {
+  background:#48316e;
+  border:0;
+  border-radius:10px;
+  color:white;
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+  padding:8px 12px;
+}
+#supportPrompt #dismissSupport {background:transparent;font-size:22px;line-height:1;padding:10px}
+#supportPrompt button:hover {background:#664594}
+@media(max-width:680px) {
+  #supportPrompt:not([hidden]) {grid-template-columns:1fr auto}
+  #dismissSupport {grid-area:1/2;align-self:start}
+  #supportServer {justify-self:start}
+}
 @media(max-width:1200px) {
   .solo-mode .top-bar {display:flex;flex-wrap:nowrap;gap:6px;padding:8px;justify-content:space-between}
   .solo-mode .top-center {display:none}

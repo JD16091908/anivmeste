@@ -159,10 +159,10 @@ function snapshot(room) {
   };
 }
 
-function publish(io, id, room, reason) {
+function publish(io, id, room, reason, endedTogether = false) {
   room.version++;
   if (reason === 'ads' || reason === 'video') room.barrier = room.version;
-  io.to(id).emit('room-state', { ...snapshot(room), reason });
+  io.to(id).emit('room-state', { ...snapshot(room), reason, endedTogether });
 }
 
 function setAd(io, id, room, key, active) {
@@ -306,7 +306,8 @@ function registerRoomSockets(io) {
         currentTime: data.currentTime,
         paused: data.action === 'pause' || (data.action !== 'play' && room.state.playback.paused)
       });
-      publish(io, id, room, data.action);
+      const endedTogether = data.action === 'pause' && data.ended === true && room.users.size >= 2;
+      publish(io, id, room, data.action, endedTogether);
     });
     listen('viewer-ad-state', data => {
       if (data.media === room.media && room.state.embedUrl && typeof data.inAdvertisement === 'boolean') {

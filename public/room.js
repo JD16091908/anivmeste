@@ -14,7 +14,7 @@ const socket = solo ? null : io();
 
 if (solo) {
   document.getElementById('roomPage').classList.add('solo-mode');
-  document.querySelectorAll('.right-sidebar, #chatConsent, #copyLinkBtn, #hostBadge, #hostSearchHint, #syncStatus')
+  document.querySelectorAll('.right-sidebar, #chatConsent, #copyLinkBtn, #hostBadge, #hostSearchHint, #syncStatus, #supportPrompt')
     .forEach(element => element.remove());
 }
 
@@ -192,6 +192,32 @@ function playChatSound() {
   }
 }
 
+const supportPrompt = document.getElementById('supportPrompt');
+const supportPromptKey = 'anivmeste_support_prompt_at';
+const supportCooldown = 30 * 24 * 60 * 60 * 1000;
+let supportTimer = null;
+let supportShown = false;
+
+function hideSupportPrompt() {
+  clearTimeout(supportTimer);
+  supportTimer = null;
+  if (supportPrompt) supportPrompt.hidden = true;
+}
+
+function scheduleSupportPrompt() {
+  if (!supportPrompt || supportShown || supportTimer !== null) return;
+  supportTimer = setTimeout(() => {
+    supportTimer = null;
+    const lastShown = Number(safeLocalStorageGet(supportPromptKey));
+    if (Date.now() - lastShown < supportCooldown || document.hidden ||
+        !synced || !currentState.playback.paused || pendingSelection ||
+        player.ad || currentState.adUsersCount || rulesDialog.open) return;
+    supportShown = true;
+    safeLocalStorageSet(supportPromptKey, String(Date.now()));
+    supportPrompt.hidden = false;
+  }, 10000);
+}
+
 function openRoomSupportModal(event) {
   if (event) {
     event.preventDefault();
@@ -199,6 +225,11 @@ function openRoomSupportModal(event) {
   }
 
   if (!roomSupportModal) return;
+  if (!solo) {
+    hideSupportPrompt();
+    supportShown = true;
+    safeLocalStorageSet(supportPromptKey, String(Date.now()));
+  }
 
   if (roomSupportCloseTimer) {
     clearTimeout(roomSupportCloseTimer);
@@ -1121,6 +1152,11 @@ function receive(state, initial = false) {
   const internal = pendingSelection && state.embedUrl === pendingSelection.embedUrl && !initial;
   const wasLocked = currentState.adUsersCount > 0;
   currentState = state;
+  if (initial || changed || !state.playback.paused || state.adUsersCount || state.reason === 'seek') {
+    hideSupportPrompt();
+  } else if (state.endedTogether) {
+    scheduleSupportPrompt();
+  }
   if (changed || initial) renderUsers();
   receivedAt = performance.now();
   if (initial) {
@@ -1174,7 +1210,7 @@ function sendSample(detail) {
   lastTick = now;
   socket.emit('player-control', {
     roomId, media: currentState.media, version: currentState.version,
-    action: detail.action, currentTime: detail.time
+    action: detail.action, currentTime: detail.time, ended: detail.ended
   });
 }
 
@@ -1222,6 +1258,7 @@ function bindSocketEvents() {
   }
   socket.on('connect', () => socket.emit('join-room', { roomId, username, userKey }));
   socket.on('disconnect', () => {
+    hideSupportPrompt();
     synced = isHost = false;
     updateControlState();
     statusLine.textContent = 'Соединение потеряно';
@@ -1323,6 +1360,8 @@ function bindChatEvents() {
 
 function bindUiEvents() {
   if (!solo) bindChatEvents();
+  document.getElementById('dismissSupport')?.addEventListener('click', hideSupportPrompt);
+  document.getElementById('supportServer')?.addEventListener('click', openRoomSupportModal);
   window.addEventListener('pointerdown', () => {
     unlockAudioContext();
   });

@@ -120,7 +120,7 @@ window.PlayerModule = (() => {
       : action.startsWith('seek') || Math.abs(previous - time) > 1.5 ? 'seek' : 'tick';
     if (control === 'play' || control === 'pause') paused = control === 'pause';
     ready = true;
-    emit('sample', { action: control, time, paused });
+    emit('sample', { action: control, time, paused, ended: action === 'end' || action === 'ended' });
   });
 
   return {
