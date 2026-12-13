@@ -4,7 +4,7 @@ if (solo) soloLibrary = createSoloLibrary();
 function createSoloLibrary() {
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/solo-library.css?v=1';
+  stylesheet.href = '/solo-library.css?v=2';
   document.head.append(stylesheet);
 
   const key = 'anivmeste_solo_v1';

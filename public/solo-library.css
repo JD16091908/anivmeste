@@ -150,8 +150,11 @@
 .library-remove:hover {color:white}
 .library button:focus-visible {outline-offset:-2px}
 @media (min-width:1050px) {
+  .solo-mode:not(.cinema-mode) {--rail:clamp(258px,17vw,310px)}
+  .solo-mode:not(.cinema-mode) .top-center {
+    transform:translateX(calc((var(--rail) + 16px) / 2));
+  }
   .solo-mode:not(.cinema-mode) .room-layout-centered {
-    --rail:clamp(258px,17vw,310px);
     grid-template-columns:var(--rail) minmax(0,1fr);
     grid-template-areas:"library search" "library player" ". selected";
     max-width:calc(var(--rail) + 40px + clamp(640px,(100dvh - 174px) * 16 / 9,1656px));

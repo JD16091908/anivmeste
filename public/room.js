@@ -16,7 +16,7 @@ const socket = solo ? null : io();
 
 if (solo) {
   document.getElementById('roomPage').classList.add('solo-mode');
-  document.querySelectorAll('.right-sidebar, #chatConsent, #copyLinkBtn, #hostBadge, #hostSearchHint, #syncStatus, #supportPrompt')
+  document.querySelectorAll('.right-sidebar, #chatConsent, #copyLinkBtn, #hostBadge, #hostSearchHint, #syncStatus')
     .forEach(element => element.remove());
 }
 
@@ -196,28 +196,46 @@ function playChatSound() {
 
 const supportPrompt = document.getElementById('supportPrompt');
 const supportPromptKey = 'anivmeste_support_prompt_at';
-const supportCooldown = 30 * 24 * 60 * 60 * 1000;
+const supportCooldown = 7 * 24 * 60 * 60 * 1000;
 let supportTimer = null;
-let supportShown = false;
+let supportShownAt = 0;
+let supportPending = false;
+if (solo) {
+  supportPrompt.querySelector('span').textContent =
+    'Понравился просмотр? Можно помочь оплатить сервер Anivmeste.';
+}
 
 function hideSupportPrompt() {
   clearTimeout(supportTimer);
   supportTimer = null;
-  if (supportPrompt) supportPrompt.hidden = true;
+  supportPending = false;
+  supportPrompt.hidden = true;
+  supportPrompt.classList.remove('is-floating');
+}
+
+function showPendingSupport() {
+  if (!supportPending || document.hidden || document.fullscreenElement) return;
+  supportPending = false;
+  const lastShown = Math.max(supportShownAt, Number(safeLocalStorageGet(supportPromptKey)) || 0);
+  if (Date.now() - lastShown < supportCooldown || player.ad ||
+      rulesDialog?.open || roomSupportModal?.getAttribute('aria-hidden') === 'false') return;
+  if (solo && !player.paused) return;
+  if (!solo && (!synced || !currentState.playback.paused || pendingSelection || currentState.adUsersCount)) return;
+  supportPrompt.hidden = false;
+  if (supportPrompt.getBoundingClientRect().bottom > window.innerHeight) {
+    supportPrompt.classList.add('is-floating');
+  }
+  supportShownAt = Date.now();
+  safeLocalStorageSet(supportPromptKey, String(supportShownAt));
 }
 
 function scheduleSupportPrompt() {
-  if (!supportPrompt || supportShown || supportTimer !== null) return;
+  if (!supportPrompt.hidden || supportTimer !== null || supportPending) return;
   supportTimer = setTimeout(() => {
     supportTimer = null;
-    const lastShown = Number(safeLocalStorageGet(supportPromptKey));
-    if (Date.now() - lastShown < supportCooldown || document.hidden ||
-        !synced || !currentState.playback.paused || pendingSelection ||
-        player.ad || currentState.adUsersCount || rulesDialog.open) return;
-    supportShown = true;
-    safeLocalStorageSet(supportPromptKey, String(Date.now()));
-    supportPrompt.hidden = false;
-  }, 10000);
+    supportPending = true;
+    showPendingSupport();
+  }, 2000);
 }
 
 function openRoomSupportModal(event) {
@@ -227,11 +245,7 @@ function openRoomSupportModal(event) {
   }
 
   if (!roomSupportModal) return;
-  if (!solo) {
-    hideSupportPrompt();
-    supportShown = true;
-    safeLocalStorageSet(supportPromptKey, String(Date.now()));
-  }
+  hideSupportPrompt();
 
   if (roomSupportCloseTimer) {
     clearTimeout(roomSupportCloseTimer);
@@ -513,6 +527,7 @@ function showPlaceholderUi(title = 'Ничего не выбрано', descripti
   if (!playerWrapper || !window.PlayerModule) return;
 
   currentLoadedEmbedUrl = null;
+  hideSupportPrompt();
   soloLibrary?.stop();
   window.PlayerModule.showPlaceholder(playerWrapper, {
     title,
@@ -1084,6 +1099,7 @@ function correct(force = false) {
 }
 
 function mount(state) {
+  hideSupportPrompt();
   currentLoadedEmbedUrl = state.embedUrl;
   player.mountIframe(document.getElementById('playerWrapper'), {
     src: state.embedUrl, title: state.title
@@ -1223,7 +1239,14 @@ function sendSample(detail) {
 }
 
 function bindPlayerEvents() {
-  if (solo) return;
+  if (solo) {
+    window.addEventListener('player:selection', hideSupportPrompt);
+    window.addEventListener('player:sample', ({ detail }) => {
+      if (detail.ended) scheduleSupportPrompt();
+      else if (!detail.paused || detail.action === 'seek') hideSupportPrompt();
+    });
+    return;
+  }
   window.addEventListener('player:advert', e => reportAd(e.detail));
   window.addEventListener('player:selection', onSelection);
   window.addEventListener('player:ready', () => {
@@ -1368,6 +1391,8 @@ function bindChatEvents() {
 
 function bindUiEvents() {
   if (!solo) bindChatEvents();
+  document.addEventListener('fullscreenchange', showPendingSupport);
+  document.addEventListener('visibilitychange', showPendingSupport);
   document.getElementById('dismissSupport')?.addEventListener('click', hideSupportPrompt);
   document.getElementById('supportServer')?.addEventListener('click', openRoomSupportModal);
   window.addEventListener('pointerdown', () => {
@@ -1401,10 +1426,8 @@ function bindUiEvents() {
     cinemaModeBtn.addEventListener('click', () => {
       const active = roomPage.classList.toggle('cinema-mode');
       cinemaModeBtn.setAttribute('aria-pressed', String(active));
-      if (solo) {
-        cinemaModeBtn.title = active ? 'Показать поиск' : 'Режим кинотеатра';
-        window.scrollTo(0, 0);
-      }
+      cinemaModeBtn.title = active ? 'Выйти из режима кинотеатра' : 'Режим кинотеатра';
+      window.scrollTo(0, 0);
     });
   }
 
@@ -1438,7 +1461,7 @@ function bindUiEvents() {
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      if (solo && roomPage.classList.contains('cinema-mode') && roomSupportModal?.classList.contains('hidden')) {
+      if (roomPage.classList.contains('cinema-mode') && !rulesDialog?.open && roomSupportModal?.classList.contains('hidden')) {
         cinemaModeBtn.click();
       }
       if (roomSupportModal && !roomSupportModal.classList.contains('hidden')) {
