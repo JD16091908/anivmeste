@@ -15,10 +15,8 @@ function isAllowedOrigin(origin) {
 
 const KODIK_TOKEN = String(process.env.KODIK_TOKEN || '').trim();
 
-if (!KODIK_TOKEN) {
+if (process.env.NODE_ENV !== 'test' && !KODIK_TOKEN) {
   console.error('❌ KODIK TOKEN не найден (env KODIK_TOKEN)');
-} else {
-  console.log('✅ KODIK TOKEN загружен');
 }
 
 module.exports = {

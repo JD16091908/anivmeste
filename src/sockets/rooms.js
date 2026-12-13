@@ -1,5 +1,6 @@
 const { isKodikOrigin } = require('../services/kodik');
 const catCatalog = require('../../public/cat-catalog');
+const { validRoomId, bucket } = require('../security');
 const rooms = new Map();
 // roomId -> {
 //   users: Map(userKey -> user),
@@ -31,23 +32,17 @@ function createEmptyState() {
   };
 }
 
-function sanitizeRoomId(roomId) {
-  return String(roomId || '').trim().slice(0, 120);
+function cleanText(value, max) {
+  return typeof value === 'string'
+    ? value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, max) : '';
 }
 
 function sanitizeUsername(username) {
-  const name = String(username || '').trim().replace(/\s+/g, ' ').slice(0, 30);
-  return name || 'Гость';
-}
-
-function sanitizeUserKey(userKey) {
-  return String(userKey || '').trim().slice(0, 120);
+  return cleanText(username, 30).replace(/\s+/g, ' ') || 'Гость';
 }
 
 function normalizeTime(value, fallback = 0) {
-  const time = Number(value);
-  if (!Number.isFinite(time) || time < 0) return fallback;
-  return time;
+  return Number.isFinite(value) && value >= 0 && value <= 604800 ? value : fallback;
 }
 
 function clearRoomCleanup(room) {
@@ -71,10 +66,8 @@ function scheduleRoomCleanup(roomId, room) {
 }
 
 function getRoom(roomId) {
-  const safeRoomId = sanitizeRoomId(roomId);
-
-  if (!rooms.has(safeRoomId)) {
-    rooms.set(safeRoomId, {
+  if (!rooms.has(roomId)) {
+    rooms.set(roomId, {
       users: new Map(),
       chatStyles: new Map(),
       hostKey: null,
@@ -90,10 +83,7 @@ function getRoom(roomId) {
     });
   }
 
-  const room = rooms.get(safeRoomId);
-  clearRoomCleanup(room);
-
-  return room;
+  return rooms.get(roomId);
 }
 
 function getEffectivePlayback(playback) {
@@ -148,7 +138,7 @@ function buildUsersList(room) {
 }
 
 function emitUsers(io, roomId, room) {
-  io.to(roomId).emit('room-users', buildUsersList(room));
+  io.to('watch:' + roomId).emit('room-users', buildUsersList(room));
 }
 
 function snapshot(room) {
@@ -165,7 +155,7 @@ function snapshot(room) {
 function publish(io, id, room, reason, endedTogether = false) {
   room.version++;
   if (reason === 'ads' || reason === 'video') room.barrier = room.version;
-  io.to(id).emit('room-state', { ...snapshot(room), reason, endedTogether });
+  io.to('watch:' + id).emit('room-state', { ...snapshot(room), reason, endedTogether });
 }
 
 function setAd(io, id, room, key, active) {
@@ -240,6 +230,25 @@ function registerRoomSockets(io) {
   io.on('connection', socket => {
     let id, key, room;
     let acceptedRules = false;
+    const joinTimeout = setTimeout(() => socket.disconnect(true), 15000);
+    const incoming = bucket(60, 20);
+    const limits = new Map([
+      ['chat-message', bucket(6, 1)], ['change-cat', bucket(4, 0.5)],
+      ['change-username', bucket(4, 0.3)], ['change-video', bucket(8, 2)],
+      ['request-sync', bucket(4, 1)], ['update-user-time', bucket(4, 2)],
+      ['player-control', bucket(25, 10)], ['viewer-ad-state', bucket(10, 2)]
+    ]);
+    socket.use(([event, data], next) => {
+      if (!incoming()) return socket.disconnect(true);
+      if (!data || typeof data !== 'object' || Array.isArray(data) || Buffer.isBuffer(data)) return;
+      const allow = limits.get(event);
+      if (allow && !allow()) {
+        if (event === 'chat-message') socket.emit('system-message', { text: 'Слишком часто. Подождите немного.' });
+        if (event === 'change-video' && room) sync();
+        return;
+      }
+      next();
+    });
     const sync = () => socket.emit('sync-state', {
       ...snapshot(room), isHost: key === room.hostKey, rulesVersion: CHAT_RULES_VERSION,
       chatStyle: room.users.get(key).style.chatStyle
@@ -247,15 +256,23 @@ function registerRoomSockets(io) {
 
     socket.on('join-room', data => {
       if (room || !data) return;
-      id = sanitizeRoomId(data.roomId);
-      if (id !== data.roomId) return socket.emit('join-error', { message: 'Некорректное имя комнаты' });
-      key = sanitizeUserKey(data.userKey);
-      if (!id || !key) return;
-      room = getRoom(id);
+      id = data.roomId;
+      if (!validRoomId(id) || id === 'solo') return socket.emit('join-error', { message: 'Некорректное имя комнаты' });
+      key = socket.data.session;
+      if (!key) return socket.disconnect(true);
+      if (!rooms.has(id) && (rooms.size >= 2000 || !socket.request.connectionBudget.createRoom())) {
+        return socket.emit('join-error', { message: 'Сервер занят. Попробуйте позже.' });
+      }
+      const target = getRoom(id);
+      if (target.users.size >= 64 && !target.users.has(key)) {
+        return socket.emit('join-error', { message: 'Комната заполнена' });
+      }
+      clearTimeout(joinTimeout);
+      room = target;
       const old = room.users.get(key);
       if (old) io.sockets.sockets.get(old.socketId)?.disconnect(true);
       clearRoomCleanup(room);
-      socket.join(id);
+      socket.join('watch:' + id);
       room.users.set(key, {
         style: chatStyleFor(room, key),
         socketId: socket.id, userKey: key, username: sanitizeUsername(data.username),
@@ -292,7 +309,7 @@ function registerRoomSockets(io) {
       emitUsers(io, id, room);
     });
     listen('update-user-time', (data, user) => {
-      if (data.media !== room.media) return;
+      if (data.media !== room.media || !Number.isFinite(data.currentTime) || typeof data.paused !== 'boolean') return;
       user.currentTime = normalizeTime(data.currentTime, user.currentTime);
       user.paused = !!data.paused;
       user.timeUpdatedAt = Date.now();
@@ -307,7 +324,8 @@ function registerRoomSockets(io) {
         socket.emit('join-error', { message: 'Адрес плеера не разрешён сервером.' });
         return sync();
       }
-      const label = v => String(v ?? '').slice(0, 250);
+      const label = v => Number.isFinite(v) ? String(v) : cleanText(v, 250);
+      const episode = n => Number.isSafeInteger(n) && n > 0 && n <= 100000 ? n : 1;
       const keepTime = data.keepTime === true && room.state.embedUrl;
       const previous = getEffectivePlayback(room.state.playback);
       room.lastHostSeenAt = Date.now();
@@ -316,7 +334,7 @@ function registerRoomSockets(io) {
         animeId: label(data.animeId), animeUrl: label(data.animeUrl),
         embedUrl, title: label(data.title), translationId: label(data.translationId),
         translationTitle: label(data.translationTitle),
-        episodeNumber: Number(data.episodeNumber) || 1, season: Number(data.season) || 1,
+        episodeNumber: episode(data.episodeNumber), season: episode(data.season),
         lastHostCommand: 'change-video', lastHostAt: room.lastHostSeenAt,
         playback: keepTime ? previous : { ...EMPTY_PLAYBACK(), paused: data.playing !== true }
       };
@@ -327,8 +345,8 @@ function registerRoomSockets(io) {
     listen('player-control', data => {
       if (key !== room.hostKey || data.media !== room.media || !room.state.embedUrl ||
           !['play', 'pause', 'seek', 'tick'].includes(data.action) ||
-          !Number.isFinite(data.currentTime) || data.currentTime < 0 ||
-          data.version < room.barrier || !Number.isInteger(data.version) || data.version > room.version) return;
+          normalizeTime(data.currentTime, -1) < 0 ||
+          !Number.isInteger(data.version) || data.version < room.barrier || data.version > room.version) return;
       if (room.adUsers.size) return;
       room.lastHostSeenAt = room.state.lastHostAt = Date.now();
       if (data.action !== 'tick') room.state.lastHostCommand = data.action;
@@ -348,7 +366,7 @@ function registerRoomSockets(io) {
       acceptedRules = data.rulesVersion === CHAT_RULES_VERSION;
     });
     listen('chat-message', (data, user) => {
-      const message = String(data.message || '').trim().slice(0, 300);
+      const message = cleanText(data.message, 300);
       if (!message || !acceptedRules || data.rulesVersion !== CHAT_RULES_VERSION) return;
       const entry = {
         username: user.username, message, ...user.style,
@@ -356,10 +374,11 @@ function registerRoomSockets(io) {
           timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit'
         })
       };
-      socket.to(id).emit('chat-message', entry);
+      socket.to('watch:' + id).emit('chat-message', entry);
       socket.emit('chat-message', { ...entry, isSelf: true });
     });
     socket.on('disconnect', () => {
+      clearTimeout(joinTimeout);
       if (room?.users.get(key)?.socketId !== socket.id) return;
       room.users.delete(key);
       if (room.adUsers.has(key)) setAd(io, id, room, key, false);

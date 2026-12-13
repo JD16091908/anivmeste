@@ -1,10 +1,15 @@
-const KODIK_TOKEN = String(process.env.KODIK_TOKEN || '').trim();
+const { KODIK_TOKEN } = require('../server-config');
 const KODIK_API_BASE = 'https://kodik-api.com';
 const russianLayout = require('../../public/search-layout');
 const aliases = require('../../search-aliases.json');
 
 const CACHE_TTL = 10 * 60 * 1000;
 const searchCache = new Map();
+const pending = new Map();
+const MAX_PENDING = 32;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+let cacheBytes = 0;
 const embedOrigins = new Set();
 
 const KODIK_TYPES = 'anime-serial,anime,anime-film,anime-ova,anime-special';
@@ -68,7 +73,20 @@ function getSearchQueries(query) {
   return [...new Set([raw, n].filter(Boolean))];
 }
 
-async function kodikGet(endpoint, params = {}) {
+function unavailable() {
+  return Object.assign(new Error('Catalogue unavailable'), { status: 503 });
+}
+
+function kodikGet(endpoint, params = {}) {
+  const key = endpoint + JSON.stringify(params);
+  if (pending.has(key)) return pending.get(key);
+  if (pending.size >= MAX_PENDING) return Promise.reject(unavailable());
+  const task = fetchKodik(endpoint, params).finally(() => pending.delete(key));
+  pending.set(key, task);
+  return task;
+}
+
+async function fetchKodik(endpoint, params) {
   if (!KODIK_TOKEN) {
     throw new Error('KODIK_TOKEN is missing');
   }
@@ -87,23 +105,28 @@ async function kodikGet(endpoint, params = {}) {
   try {
     const res = await fetch(url, {
       method: 'GET',
+      redirect: 'error',
       headers: {
         Accept: 'application/json'
       },
       signal: controller.signal
     });
 
-    const text = await res.text();
-
-    if (!res.ok) {
-      throw new Error(`Kodik HTTP ${res.status}: ${text.slice(0, 200)}`);
+    if (!res.ok || !res.body) {
+      controller.abort();
+      throw unavailable();
     }
-
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new Error(`Kodik returned invalid JSON: ${text.slice(0, 200)}`);
+    let bytes = 0;
+    const chunks = [];
+    for await (const chunk of res.body) {
+      bytes += chunk.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) {
+        controller.abort();
+        throw unavailable();
+      }
+      chunks.push(chunk);
     }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } finally {
     clearTimeout(timeout);
   }
@@ -293,6 +316,7 @@ async function searchAnime(query) {
     )
   );
 
+  if (responses.every(response => response.status === 'rejected')) throw unavailable();
   const mapped = responses.flatMap((response, i) => {
     if (response.status !== 'fulfilled' || !Array.isArray(response.value?.results)) return [];
     return response.value.results.map(item => mapSearchItem(item, queries[i]));
@@ -310,10 +334,18 @@ async function searchAnime(query) {
     })
     .slice(0, 80);
 
-  searchCache.set(cacheKey, {
-    time: Date.now(),
-    data: result
-  });
+  const size = Buffer.byteLength(JSON.stringify(result));
+  if (size <= MAX_CACHE_BYTES && responses.every(response => response.status === 'fulfilled')) {
+    cacheBytes -= searchCache.get(cacheKey)?.size || 0;
+    searchCache.delete(cacheKey);
+    while (searchCache.size >= 300 || cacheBytes + size > MAX_CACHE_BYTES) {
+      const oldest = searchCache.keys().next().value;
+      cacheBytes -= searchCache.get(oldest).size;
+      searchCache.delete(oldest);
+    }
+    cacheBytes += size;
+    searchCache.set(cacheKey, { time: Date.now(), data: result, size });
+  }
 
   return result;
 }
@@ -716,6 +748,7 @@ async function animeBySelection(selected = {}) {
   }
 
   const responses = await Promise.allSettled(requests);
+  if (responses.every(response => response.status === 'rejected')) throw unavailable();
   const raw = [];
 
   for (const response of responses) {
@@ -744,16 +777,19 @@ async function animeBySelection(selected = {}) {
     .map(x => x.item);
 
   const first = sorted[0] || candidates[0];
-  const videos = mergeEpisodes(sorted.length ? sorted : candidates);
   // Trust only origins obtained from the upstream catalogue.
-  for (const video of videos) {
+  const videos = mergeEpisodes(sorted.length ? sorted : candidates).filter(video => {
     try {
       const url = new URL(video.iframeUrl);
-      if (url.protocol === 'https:') embedOrigins.add(url.origin);
+      if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+          video.iframeUrl.length > 2048) return false;
+      if (embedOrigins.size >= 256 && !embedOrigins.has(url.origin)) return false;
+      embedOrigins.add(url.origin);
+      return true;
     } catch {
-      continue;
+      return false;
     }
-  }
+  });
 
   const shikimoriId = shikimoriIdOf(first);
   const kodikId = first?.id || null;

@@ -1,13 +1,9 @@
 const CONFIG = window.AnivmesteConfig || {};
 const SUPPORT_CONFIG = CONFIG.support || {};
 
-function generateSecureToken(length = 24) {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  let result = '';
-  for (let i = 0; i < length; i += 1) {
-    result += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return result;
+function generateSecureToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function redirectToRoom(roomId, username) {
@@ -117,7 +113,7 @@ function setupHomeActions() {
   const getUsername = () => usernameInput.value;
 
   const goCreateRoom = () => {
-    const roomId = `r_${generateSecureToken(24)}`;
+    const roomId = `r_${generateSecureToken()}`;
     redirectToRoom(roomId, getUsername());
   };
 

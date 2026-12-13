@@ -12,7 +12,7 @@ const roomId = decodeURIComponent(window.location.pathname.split('/room/')[1] ||
 const solo = roomId === 'solo';
 let soloLibrary = null;
 let soloSelection = 0;
-const socket = solo ? null : io();
+const socket = solo ? null : io({ autoConnect: false });
 
 if (solo) {
   document.getElementById('roomPage').classList.add('solo-mode');
@@ -48,7 +48,8 @@ let lastRenderedSearchSignature = '';
 let currentLoadedEmbedUrl = null;
 let roomSupportCloseTimer = null;
 let isUsersPanelOpen = false;
-const userKey = solo ? null : getOrCreateUserKey();
+// Local preference key only. Room membership is authenticated by an HttpOnly cookie.
+const consentOwner = solo ? null : getOrCreateUserKey();
 
 const hostBadge = document.getElementById('hostBadge');
 const usersList = document.getElementById('usersList');
@@ -331,11 +332,14 @@ async function fetchJsonFallback(endpoints, options = {}) {
       const data = await readJsonSafely(response);
 
       if (!response.ok) {
-        throw new Error(data?.code || data?.error || `HTTP ${response.status}`);
+        const error = new Error(data?.code || data?.error || `HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
       }
 
       return data;
     } catch (error) {
+      if (error.name === 'AbortError' || error.status) throw error;
       lastError = error;
     }
   }
@@ -1327,7 +1331,7 @@ function bindPlayerEvents() {
 
 const rulesDialog = document.getElementById('chatConsent');
 const rulesVersion = Number(rulesDialog?.dataset.version);
-const consentKey = 'anivmeste_chat_rules_v' + rulesVersion + '_' + userKey;
+const consentKey = 'anivmeste_chat_rules_v' + rulesVersion + '_' + consentOwner;
 let rulesAccepted = !solo && safeLocalStorageGet(consentKey) === 'yes';
 let rulesCompatible = false;
 
@@ -1342,7 +1346,25 @@ function bindSocketEvents() {
     isHost = true;
     return;
   }
-  socket.on('connect', () => socket.emit('join-room', { roomId, username, userKey }));
+  let refreshed = false;
+  socket.on('connect', () => {
+    refreshed = false;
+    socket.emit('join-room', { roomId, username });
+  });
+  socket.on('connect_error', async error => {
+    if (error.message !== 'SESSION_REQUIRED') {
+      statusLine.textContent = 'Не удалось подключиться к комнате. Повторяем попытку…';
+      return;
+    }
+    if (!refreshed) {
+      refreshed = true;
+      try {
+        const response = await fetch('/api/room-session', { cache: 'no-store' });
+        if (response.ok) return socket.connect();
+      } catch { /* Show the recovery message below. */ }
+    }
+    statusLine.textContent = 'Для входа в комнату разрешите cookie сайта и обновите страницу.';
+  });
   socket.on('disconnect', () => {
     hideSupportPrompt();
     catPicker.close();
@@ -1608,6 +1630,7 @@ function initRoomPage() {
   bindPlayerEvents();
   bindSocketEvents();
   bindUiEvents();
+  socket?.connect();
 
   setUsersPanelOpen(false);
   updateControlState();

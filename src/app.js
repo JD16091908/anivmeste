@@ -8,97 +8,61 @@ const {
   animeBySelection
 } = require('./services/kodik');
 
-const { isAllowedOrigin } = require('./server-config');
-
+const { production, proxyHops, sameSite, validRoomId, issueSession } = require('./security');
 const app = express();
-
-app.set('trust proxy', 1);
-
-function isProductionRequest(req) {
-  return process.env.NODE_ENV === 'production' || Boolean(req.headers['x-forwarded-proto']);
-}
-
-function getRequestProtocol(req) {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-
-  if (forwardedProto) {
-    return forwardedProto;
-  }
-
-  return req.protocol;
-}
-
-function getRequestHost(req) {
-  return String(req.headers.host || '').toLowerCase();
-}
-
-function shouldRedirectToCanonicalHost(req) {
-  if (!isProductionRequest(req)) {
-    return false;
-  }
-
-  const host = getRequestHost(req);
-  const protocol = getRequestProtocol(req);
-
-  if (!host) {
-    return false;
-  }
-
-  if (host === 'localhost:3000' || host.startsWith('127.0.0.1')) {
-    return false;
-  }
-
-  return protocol !== 'https' || host !== 'anivmeste.ru';
-}
-
-function redirectToCanonicalHost(req, res, next) {
-  if (!shouldRedirectToCanonicalHost(req)) {
-    return next();
-  }
-
-  const targetUrl = `https://anivmeste.ru${req.originalUrl || '/'}`;
-  return res.redirect(301, targetUrl);
-}
-
-app.use(redirectToCanonicalHost);
-
-app.use((req, res, next) => {
-  if (req.path.startsWith('/api/')) {
-    const origin = req.headers.origin;
-
-    if (origin && !isAllowedOrigin(origin)) {
-      return res.status(403).json({ error: 'Origin not allowed' });
-    }
-  }
-
-  next();
-});
+app.set('trust proxy', proxyHops);
+app.set('query parser', 'simple');
+app.set('env', production ? 'production' : 'development');
+app.disable('x-powered-by');
 
 app.use(helmet({
   crossOriginEmbedderPolicy: false,
-  contentSecurityPolicy: false
+  referrerPolicy: { policy: 'no-referrer' },
+  frameguard: { action: 'deny' },
+  strictTransportSecurity: production ? { maxAge: 31536000, includeSubDomains: false } : false,
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      baseUri: ["'none'"],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      formAction: ["'self'"],
+      scriptSrc: ["'self'"],
+      scriptSrcAttr: ["'none'"],
+      styleSrc: ["'self'"],
+      styleSrcAttr: ["'unsafe-inline'"],
+      imgSrc: ["'self'", 'https:', 'data:'],
+      fontSrc: ["'self'"],
+      frameSrc: ['https:'],
+      connectSrc: ["'self'", 'wss://anivmeste.ru', ...(production ? [] : ['ws://localhost:*', 'ws://127.0.0.1:*'])],
+      upgradeInsecureRequests: production ? [] : null
+    }
+  }
 }));
 
-app.use(express.json({ limit: '1mb' }));
-
-const globalLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 240,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: { trustProxy: false }
+app.use((req, res, next) => {
+  res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  if (production && (!req.secure || req.headers.host !== 'anivmeste.ru')) {
+    if (!req.originalUrl.startsWith('/')) return res.sendStatus(400);
+    return res.redirect(308, 'https://anivmeste.ru' + req.originalUrl);
+  }
+  next();
 });
 
-const apiLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 120,
+const limit = max => rateLimit({
+  windowMs: 60000,
+  max,
   standardHeaders: true,
   legacyHeaders: false,
-  validate: { trustProxy: false }
+  message: { error: 'Слишком много запросов. Попробуйте через минуту.' }
 });
 
-app.use(globalLimiter);
-app.use('/api', apiLimiter);
+app.use(limit(360));
+app.use('/api', limit(120), (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (!sameSite(req)) return res.status(403).json({ error: 'Запрос отклонён' });
+  next();
+});
 
 app.get('/robots.txt', (req, res) => {
   res.type('text/plain; charset=utf-8');
@@ -112,101 +76,69 @@ app.get('/sitemap.xml', (req, res) => {
   return res.sendFile(path.join(__dirname, '../public/sitemap.xml'));
 });
 
-app.use(express.static(path.join(__dirname, '../public'), {
-  extensions: false,
-  index: false,
-  maxAge: '1h'
-}));
-
-app.get('/api/kodik/search', async (req, res) => {
-  try {
-    const q = String(req.query.q || '').trim();
-
-    if (!q || q.length < 2) {
-      return res.status(400).json({ error: 'Введите минимум 2 символа для поиска' });
-    }
-
-    const result = await searchAnime(q);
-    return res.json(result);
-  } catch (error) {
-    console.error('KODIK SEARCH ERROR:', error.message);
-    return res.status(500).json({ error: 'Ошибка поиска', details: error.message });
+const publicDir = path.join(__dirname, '../public');
+const serveAsset = express.static(publicDir, { index: false, redirect: false, maxAge: '1h' });
+app.use((req, res, next) => {
+  if (/^\/[a-zA-Z0-9_-]+\.(css|js|png|webp|ico|svg|woff2|webmanifest)$/.test(req.path) ||
+      ['/Manrope-LICENSE.txt', '/yandex-verification.html', '/yandex_9cd6397d1ec6b021.html'].includes(req.path)) {
+    return serveAsset(req, res, next);
   }
+  next();
 });
 
-app.post('/api/kodik/anime/by-selection', async (req, res) => {
-  try {
-    const selected = req.body || {};
+app.get('/api/room-session', limit(12), (req, res) => {
+  issueSession(req, res);
+  res.sendStatus(204);
+});
 
-    if (!selected?.title && !selected?.shikimoriId && !selected?.kodikId) {
-      return res.status(400).json({ error: 'Недостаточно данных для выбора аниме' });
-    }
-
-    const result = await animeBySelection(selected);
-
-    if (!result) {
-      return res.status(404).json({ error: 'Не удалось точно определить выбранное аниме' });
-    }
-
-    return res.json(result);
-  } catch (error) {
-    console.error('KODIK ANIME BY SELECTION ERROR:', error.message);
-    return res.status(500).json({ error: 'Не удалось загрузить аниме', details: error.message });
+app.get(['/api/kodik/search', '/api/yummy/search'], limit(90), async (req, res, next) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (q.length < 2 || q.length > 160 || /[\x00-\x1f]/.test(q)) {
+    return res.status(400).json({ error: 'Введите от 2 до 160 символов' });
   }
-});
-
-app.get('/api/yummy/search', async (req, res) => {
   try {
-    const q = String(req.query.q || '').trim();
-
-    if (!q || q.length < 2) {
-      return res.status(400).json({ error: 'Введите минимум 2 символа для поиска' });
-    }
-
-    const result = await searchAnime(q);
-    return res.json(result);
-  } catch (error) {
-    console.error('YUMMY SEARCH ERROR:', error.message);
-    return res.status(500).json({ error: 'Ошибка поиска', details: error.message });
-  }
+    res.json(await searchAnime(q));
+  } catch (error) { next(error); }
 });
 
-app.post('/api/yummy/anime/by-selection', async (req, res) => {
-  try {
-    const selected = req.body || {};
+function identifier(value) {
+  if (value == null || value === '') return null;
+  if (Number.isSafeInteger(value) && value > 0) return value;
+  return typeof value === 'string' && /^[a-zA-Z0-9:_-]{1,100}$/.test(value) ? value : undefined;
+}
 
-    if (!selected?.title && !selected?.shikimoriId && !selected?.kodikId) {
-      return res.status(400).json({ error: 'Недостаточно данных для выбора аниме' });
+app.post(['/api/kodik/anime/by-selection', '/api/yummy/anime/by-selection'], limit(30),
+  express.json({ limit: '8kb', inflate: false }), async (req, res, next) => {
+    if (!req.is('application/json')) return res.status(415).json({ error: 'Требуется JSON' });
+    const data = req.body;
+    const title = typeof data?.title === 'string' ? data.title.trim() : '';
+    const shikimoriId = identifier(data?.shikimoriId);
+    const kodikId = identifier(data?.kodikId);
+    const materialId = identifier(data?.materialId);
+    if (!data || Array.isArray(data) || [shikimoriId, kodikId, materialId].includes(undefined) ||
+        (data.title != null && typeof data.title !== 'string') || title.length > 500 ||
+        (!title && !shikimoriId && !kodikId)) {
+      return res.status(400).json({ error: 'Некорректные данные аниме' });
     }
+    try {
+      const result = await animeBySelection({ title, shikimoriId, kodikId, materialId });
+      if (!result) return res.status(404).json({ error: 'Не удалось определить выбранное аниме' });
+      res.json(result);
+    } catch (error) { next(error); }
+  });
 
-    const result = await animeBySelection(selected);
-
-    if (!result) {
-      return res.status(404).json({ error: 'Не удалось точно определить выбранное аниме' });
-    }
-
-    return res.json(result);
-  } catch (error) {
-    console.error('YUMMY ANIME BY SELECTION ERROR:', error.message);
-    return res.status(500).json({ error: 'Не удалось загрузить аниме', details: error.message });
-  }
-});
-
-app.get('/room.html', (req, res) => {
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  return res.redirect(301, '/');
-});
-
+app.get('/room.html', (req, res) => res.redirect(301, '/'));
 app.get('/room/:roomId', (req, res) => {
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  return res.sendFile(path.join(__dirname, '../public/room.html'));
+  const id = req.params.roomId;
+  if (!validRoomId(id)) return res.sendStatus(404);
+  if (req.path !== '/room/' + id) return res.redirect(302, '/room/' + id);
+  res.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  res.set('Cache-Control', 'private, no-store');
+  if (id !== 'solo') issueSession(req, res);
+  return res.sendFile(path.join(publicDir, 'room.html'));
 });
 
-app.get('/room/:roomId/*', (req, res) => {
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  return res.sendFile(path.join(__dirname, '../public/room.html'));
-});
-
+app.get('/index.html', (req, res) => res.redirect(301, '/'));
 app.get(/^\/anime(?:\/.*)?$/, (req, res) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   res.setHeader('Cache-Control', 'no-store');
@@ -228,11 +160,7 @@ app.get('/support.html', (req, res) => {
 });
 
 app.use('/api', (req, res) => {
-  return res.status(404).json({
-    error: 'API route not found',
-    method: req.method,
-    path: req.originalUrl
-  });
+  return res.status(404).json({ error: 'API route not found' });
 });
 
 app.use((req, res) => {
@@ -240,6 +168,13 @@ app.use((req, res) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   res.setHeader('Cache-Control', 'no-store');
   return res.sendFile(path.join(__dirname, '../public/index.html'));
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = [400, 403, 404, 413, 415, 416, 503].includes(error.status) ? error.status : 502;
+  res.set('Cache-Control', 'no-store');
+  res.status(status).json({ error: status < 500 ? 'Некорректный запрос' : 'Сервис временно недоступен' });
 });
 
 module.exports = app;
