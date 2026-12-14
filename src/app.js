@@ -9,7 +9,8 @@ const {
   animeBySelection
 } = require('./services/kodik');
 
-const { production, proxyHops, sameSite, validRoomId, issueSession } = require('./security');
+const { randomBytes } = require('node:crypto');
+const { production, proxyHops, sameSite, validRoomId, issueSession, invite } = require('./security');
 const app = express();
 app.set('trust proxy', proxyHops);
 app.set('query parser', 'simple');
@@ -81,12 +82,18 @@ app.get('/sitemap.xml', (req, res) => {
 
 const publicDir = path.join(__dirname, '../public');
 const serveAsset = express.static(publicDir, { index: false, redirect: false, maxAge: '1h' });
+app.get('/chat-send.wav', serveAsset);
 app.use((req, res, next) => {
   if (/^\/[a-zA-Z0-9_-]+\.(css|js|png|webp|ico|svg|woff2|webmanifest)$/.test(req.path) ||
       ['/Manrope-LICENSE.txt', '/yandex-verification.html', '/yandex_9cd6397d1ec6b021.html'].includes(req.path)) {
     return serveAsset(req, res, next);
   }
   next();
+});
+
+app.post('/api/rooms', limit(20), (req, res) => {
+  const roomId = 'r_' + randomBytes(16).toString('hex');
+  res.json({ roomId, token: invite(roomId) });
 });
 
 app.get('/api/room-session', limit(12), (req, res) => {

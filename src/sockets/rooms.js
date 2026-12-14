@@ -1,6 +1,6 @@
 const { isKodikOrigin } = require('../services/kodik');
 const catCatalog = require('../../public/cat-catalog');
-const { validRoomId, bucket } = require('../security');
+const { validRoomId, bucket, validInvite, invite } = require('../security');
 const rooms = new Map();
 // roomId -> {
 //   users: Map(userKey -> user),
@@ -233,6 +233,7 @@ function registerRoomSockets(io) {
     const joinTimeout = setTimeout(() => socket.disconnect(true), 15000);
     const incoming = bucket(60, 20);
     const limits = new Map([
+      ['create-invite', bucket(8, 1)],
       ['chat-message', bucket(6, 1)], ['change-cat', bucket(4, 0.5)],
       ['change-username', bucket(4, 0.3)], ['change-video', bucket(8, 2)],
       ['request-sync', bucket(4, 1)], ['update-user-time', bucket(4, 2)],
@@ -258,6 +259,9 @@ function registerRoomSockets(io) {
       if (room || !data) return;
       id = data.roomId;
       if (!validRoomId(id) || id === 'solo') return socket.emit('join-error', { message: 'Некорректное имя комнаты' });
+      if (!validInvite(id, data.token)) {
+        return socket.emit('join-error', { message: 'Нужна действующая ссылка. Попросите участника нажать «Пригласить».' });
+      }
       key = socket.data.session;
       if (!key) return socket.disconnect(true);
       if (!rooms.has(id) && (rooms.size >= 2000 || !socket.request.connectionBudget.createRoom())) {
@@ -292,6 +296,7 @@ function registerRoomSockets(io) {
       });
     }
 
+    listen('create-invite', () => socket.emit('invite-created', { token: invite(id) }));
     listen('request-sync', sync);
     listen('change-cat', (data, user) => {
       const available = availableCats(room);

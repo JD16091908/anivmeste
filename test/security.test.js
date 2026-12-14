@@ -71,9 +71,9 @@ function open(t, session, transports) {
   return socket;
 }
 
-async function join(socket, roomId = 'testing') {
+async function join(socket, { roomId, token }) {
   const sync = once(socket, 'sync-state');
-  socket.emit('join-room', { roomId, username: 'Зритель' });
+  socket.emit('join-room', { roomId, token, username: 'Зритель' });
   return (await sync)[0];
 }
 
@@ -122,15 +122,43 @@ test('Room identity comes from a signed session', { timeout: 5000 }, async t => 
   assert.equal(error.message, 'SESSION_REQUIRED');
 });
 
+async function createRoom() {
+  const response = await fetch(base + '/api/rooms', { method: 'POST' });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test('Only complete invitations for the right room can join', { timeout: 6000 }, async t => {
+  const first = await createRoom();
+  const second = await createRoom();
+  assert.notEqual(first.roomId, second.roomId);
+  const visitor = open(t, await cookie());
+  for (const token of [undefined, second.token, first.token.slice(1), 'invalid']) {
+    visitor.emit('join-room', { roomId: first.roomId, token });
+    await once(visitor, 'join-error');
+  }
+  const host = open(t, await cookie());
+  assert.equal((await join(host, first)).isHost, true);
+  const copy = async () => {
+    host.emit('create-invite', { roomId: first.roomId });
+    return (await once(host, 'invite-created'))[0].token;
+  };
+  const a = await copy(), b = await copy();
+  assert.equal(new Set([first.token, a, b]).size, 3);
+  assert.equal((await join(visitor, { ...first, token: a })).isHost, false);
+  assert.equal((await join(open(t, await cookie()), { ...first, token: b })).isHost, false);
+});
+
 test('Host, viewer, chat, avatar and reconnect use separate sessions', { timeout: 10000 }, async t => {
+  const link = await createRoom();
   const session = await cookie();
   const host = open(t, session, ['websocket']);
-  const hostState = await join(host);
+  const hostState = await join(host, link);
   assert.equal(hostState.isHost, true);
   const guest = open(t, await cookie(), ['polling']);
-  const initial = await join(guest);
+  const initial = await join(guest, link);
   assert.equal(initial.isHost, false);
-  const roomId = 'testing';
+  const { roomId } = link;
   const video = { roomId, media: initial.media, title: 'Test', embedUrl: 'https://video.example/episode' };
   guest.emit('change-video', video);
   guest.emit('request-sync', { roomId });
@@ -153,7 +181,7 @@ test('Host, viewer, chat, avatar and reconnect use separate sessions', { timeout
   assert.ok(Number.isInteger(entry.catId));
   assert.equal(entry.userKey, undefined);
   host.close();
-  const again = await join(open(t, session));
+  const again = await join(open(t, session), link);
   assert.equal(again.isHost, true);
   assert.equal(again.playback.currentTime, 42);
 });

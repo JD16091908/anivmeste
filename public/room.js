@@ -10,6 +10,7 @@ if (window.location.pathname === '/room.html') {
 const roomId = decodeURIComponent(window.location.pathname.split('/room/')[1] || '');
 
 const solo = roomId === 'solo';
+const accessToken = location.hash.slice(1);
 let soloLibrary = null;
 let soloSelection = 0;
 const socket = solo ? null : io({ autoConnect: false });
@@ -130,7 +131,7 @@ function getOrCreateUserKey() {
 }
 
 function ensureAudioContext() {
-  if (audioContext) return audioContext;
+  if (audioContext && audioContext.state !== 'closed') return audioContext;
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return null;
@@ -145,11 +146,23 @@ function unlockAudioContext() {
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
 
-function playChatSound({ outgoing = false } = {}) {
+const sendTone = solo || !window.Audio ? null : new Audio('/chat-send.wav');
+
+function playSendSound() {
+  if (!sendTone) return playChatSound({ outgoing: true });
+  try {
+    sendTone.currentTime = 0;
+    sendTone.play()?.catch(() => playChatSound({ outgoing: true }));
+  } catch {
+    playChatSound({ outgoing: true });
+  }
+}
+
+async function playChatSound({ outgoing = false } = {}) {
   try {
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (ctx.state !== 'running') await ctx.resume();
 
     const now = ctx.currentTime;
     if (outgoing) {
@@ -1369,7 +1382,7 @@ function bindSocketEvents() {
   let refreshed = false;
   socket.on('connect', () => {
     refreshed = false;
-    socket.emit('join-room', { roomId, username });
+    socket.emit('join-room', { roomId, username, token: accessToken });
   });
   socket.on('connect_error', async error => {
     if (error.message !== 'SESSION_REQUIRED') {
@@ -1394,7 +1407,12 @@ function bindSocketEvents() {
     updateControlState();
     statusLine.textContent = 'Соединение потеряно';
   });
-  socket.on('join-error', ({ message }) => sys(message));
+  socket.on('join-error', ({ message }) => {
+    socket.disconnect();
+    statusLine.textContent = message;
+    sys(message);
+    copyLinkBtn.disabled = true;
+  });
   socket.on('sync-state', state => {
     ownStyle = state.chatStyle;
     receive(state, true);
@@ -1477,8 +1495,7 @@ function bindChatEvents() {
       }
       if (!synced) return;
 
-      unlockAudioContext();
-      playChatSound({ outgoing: true });
+      playSendSound();
 
       socket.emit('chat-message', { rulesVersion, roomId, username, message });
 
@@ -1516,9 +1533,13 @@ function bindUiEvents() {
 
   });
 
-  if (copyLinkBtn) {
-    copyLinkBtn.addEventListener('click', async () => {
-      const inviteUrl = `${window.location.origin}/room/${encodeURIComponent(roomId)}`;
+  if (!solo && copyLinkBtn) {
+    copyLinkBtn.addEventListener('click', () => {
+      if (!synced || !socket.connected) return sys('Дождитесь подключения к комнате.');
+      socket.emit('create-invite', { roomId });
+    });
+    socket.on('invite-created', async ({ token }) => {
+      const inviteUrl = `${window.location.origin}/room/${encodeURIComponent(roomId)}#${token}`;
 
       try {
         await navigator.clipboard.writeText(inviteUrl);
@@ -1650,7 +1671,13 @@ function initRoomPage() {
   bindPlayerEvents();
   bindSocketEvents();
   bindUiEvents();
-  socket?.connect();
+  if (!solo && !accessToken) {
+    copyLinkBtn.disabled = true;
+    statusLine.textContent = 'Для входа нужна полная ссылка-приглашение. Старые комнаты нужно создать заново.';
+    sys(statusLine.textContent);
+  } else {
+    socket?.connect();
+  }
 
   setUsersPanelOpen(false);
   updateControlState();

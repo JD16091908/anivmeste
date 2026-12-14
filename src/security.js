@@ -26,6 +26,17 @@ function sign(value) {
   return createHmac('sha256', secret).update(value).digest('base64url');
 }
 
+function invite(roomId) {
+  const nonce = randomBytes(16).toString('base64url');
+  return nonce + '.' + sign('invite:' + roomId + ':' + nonce);
+}
+
+function validInvite(roomId, token) {
+  if (typeof token !== 'string' || !/^[\w-]{22}\.[\w-]{43}$/.test(token)) return false;
+  const [nonce, signature] = token.split('.');
+  return timingSafeEqual(Buffer.from(signature), Buffer.from(sign('invite:' + roomId + ':' + nonce)));
+}
+
 function readSession(req) {
   const prefix = cookieName + '=';
   const token = (req.headers.cookie || '').split(';').map(v => v.trim())
@@ -64,4 +75,4 @@ function bucket(capacity, perSecond) {
   };
 }
 
-module.exports = { production, proxyHops, sameSite, validRoomId, readSession, issueSession, socketAddress, bucket };
+module.exports = { production, proxyHops, sameSite, validRoomId, readSession, issueSession, socketAddress, bucket, invite, validInvite };

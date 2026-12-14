@@ -1,15 +1,6 @@
 const CONFIG = window.AnivmesteConfig || {};
 const SUPPORT_CONFIG = CONFIG.support || {};
 
-function generateSecureToken() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function redirectToRoom(roomId, username) {
-  window.location.assign(window.AniNick.roomLink(roomId, username));
-}
-
 function removeLegacyJoinControls() {
   const legacyJoinBtn = document.getElementById('joinRoomBtn');
   const legacyRoomInput = document.getElementById('roomId');
@@ -112,9 +103,20 @@ function setupHomeActions() {
 
   const getUsername = () => usernameInput.value;
 
-  const goCreateRoom = () => {
-    const roomId = `r_${generateSecureToken()}`;
-    redirectToRoom(roomId, getUsername());
+  let creating = false;
+  const goCreateRoom = async () => {
+    if (creating) return;
+    creating = true;
+    try {
+      const response = await fetch('/api/rooms', { method: 'POST' });
+      if (!response.ok) throw new Error();
+      const { roomId, token } = await response.json();
+      window.location.assign(window.AniNick.roomLink(roomId, getUsername()) + '#' + token);
+    } catch {
+      alert('Не удалось создать комнату. Попробуйте чуть позже.');
+    } finally {
+      creating = false;
+    }
   };
 
   const goSoloRoom = () => {
