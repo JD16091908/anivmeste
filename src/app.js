@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const helmet = require('helmet');
+const banner = require('./banner');
 const rateLimit = require('express-rate-limit');
 
 const {
@@ -27,7 +28,8 @@ app.use(helmet({
       objectSrc: ["'none'"],
       frameAncestors: ["'none'"],
       formAction: ["'self'"],
-      scriptSrc: ["'self'"],
+      scriptSrc: ["'self'", req => req.path === '/room/solo'
+        ? banner.sources.join(' ') : ''],
       scriptSrcAttr: ["'none'"],
       styleSrc: ["'self'"],
       styleSrcAttr: ["'unsafe-inline'"],
@@ -58,7 +60,7 @@ const limit = max => rateLimit({
 });
 
 app.use(limit(360));
-app.get('/ads/:size', require('./banner'));
+app.get('/ads/:size', banner);
 app.use('/api', limit(120), (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (!sameSite(req)) return res.status(403).json({ error: 'Запрос отклонён' });

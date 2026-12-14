@@ -21,7 +21,9 @@ before(async () => {
 });
 after(() => new Promise(resolve => io.close(resolve)));
 
-test('Banner scripts are confined to fixed sandboxed ad documents', async () => {
+test('Only solo allows direct banner scripts and shared banners stay sandboxed', async () => {
+  const sources = [];
+  const clientCode = await (await fetch(base + '/banner.js')).text();
   for (const size of ['320x50', '728x90']) {
     const res = await fetch(base + '/ads/' + size);
     assert.equal(res.status, 200);
@@ -35,12 +37,16 @@ test('Banner scripts are confined to fixed sandboxed ad documents', async () => 
     const options = JSON.parse(html.match(/window.atOptions = (.+);/)[1]);
     assert.equal(options.width + 'x' + options.height, size);
     assert.equal(options.format, 'iframe');
+    sources.push('https://bancadeltempoidea.org/22/' + options.key);
+    assert.ok(clientCode.includes("'" + size + "': '" + options.key + "'"));
     assert.ok(html.includes('src="https://bancadeltempoidea.org/22/' + options.key + '"'));
   }
   assert.equal((await fetch(base + '/ads/other')).status, 404);
   for (const path of ['/room/solo', '/room/testing']) {
     const res = await fetch(base + path);
-    assert.match(res.headers.get('content-security-policy'), /script-src 'self';/);
+    const policy = res.headers.get('content-security-policy');
+    if (path === '/room/solo') assert.ok(policy.includes("script-src 'self' " + sources.reverse().join(' ') + ";"));
+    else assert.doesNotMatch(policy, /bancadeltempoidea/);
     const html = await res.text();
     assert.match(html, /id="watchBanner" hidden/);
     assert.doesNotMatch(html, /bancadeltempoidea/);
@@ -76,7 +82,7 @@ test('Public pages have a script policy and do not expose private files', async 
     const res = await fetch(base + route);
     assert.equal(res.status, 200);
     const policy = res.headers.get('content-security-policy');
-    assert.match(policy, /script-src 'self';/);
+    if (route !== '/room/solo') assert.match(policy, /script-src 'self'\s*;/);
     assert.match(policy, /frame-ancestors 'none'/);
     assert.equal(res.headers.get('x-powered-by'), null);
     assert.doesNotMatch(await res.text(), /<script\s*>/i);

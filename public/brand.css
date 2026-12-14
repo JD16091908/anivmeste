@@ -306,6 +306,8 @@ button, input { font-family: inherit; }
 }
 #watchBanner::before { content: "Реклама"; display: block; margin-bottom: 5px; }
 #watchBanner iframe { display: block; margin: auto; border: 0; }
+.solo-mode #watchBanner { margin: 0 auto 12px; }
+.solo-mode #watchBanner > div { margin: auto; max-width: 100%; }
 .cinema-mode #watchBanner, #watchBanner[hidden] { display: none; }
 
 .room-page.cinema-mode .player-shell {

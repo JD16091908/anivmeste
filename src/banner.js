@@ -4,6 +4,7 @@ const units = new Map([
   ['728x90', '6d7bec153669e1da1eada8d618540e43'],
   ['320x50', 'f83518e67b9601d4e06834fefe24c981']
 ]);
+const host = 'https://bancadeltempoidea.org';
 
 module.exports = function banner(req, res) {
   const key = units.get(req.params.size);
@@ -11,7 +12,6 @@ module.exports = function banner(req, res) {
   const [width, height] = req.params.size.split('x').map(Number);
   const options = { key, format: 'iframe', height, width, params: {} };
   const nonce = randomBytes(18).toString('base64');
-  const host = 'https://bancadeltempoidea.org';
   res.set({
     'Cache-Control': 'no-store',
     'X-Frame-Options': 'SAMEORIGIN',
@@ -43,3 +43,5 @@ window.addEventListener('load', function () {
 <script id="creative" data-cfasync="false" src="${host}/22/${key}"></script>
 </body></html>`);
 };
+
+module.exports.sources = Array.from(units.values(), key => host + '/22/' + key);
