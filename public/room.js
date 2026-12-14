@@ -145,13 +145,33 @@ function unlockAudioContext() {
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
 
-function playChatSound() {
+function playChatSound({ outgoing = false } = {}) {
   try {
     const ctx = ensureAudioContext();
     if (!ctx) return;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 
     const now = ctx.currentTime;
+    if (outgoing) {
+      // Two soft rising notes, with a short overlap and a click-free release.
+      for (const [delay, hz, peak] of [[0, 660, 0.031], [0.055, 880, 0.027]]) {
+        const start = now + delay;
+        const tone = ctx.createOscillator();
+        const volume = ctx.createGain();
+        tone.type = 'sine';
+        tone.frequency.setValueAtTime(hz * 0.95, start);
+        tone.frequency.exponentialRampToValueAtTime(hz, start + 0.018);
+        volume.gain.setValueAtTime(0, start);
+        volume.gain.linearRampToValueAtTime(peak, start + 0.009);
+        volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
+        volume.gain.linearRampToValueAtTime(0, start + 0.135);
+        tone.connect(volume).connect(ctx.destination);
+        tone.start(start);
+        tone.stop(start + 0.135);
+      }
+      return;
+    }
+
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const gain1 = ctx.createGain();
@@ -1458,7 +1478,7 @@ function bindChatEvents() {
       if (!synced) return;
 
       unlockAudioContext();
-      playChatSound();
+      playChatSound({ outgoing: true });
 
       socket.emit('chat-message', { rulesVersion, roomId, username, message });
 
