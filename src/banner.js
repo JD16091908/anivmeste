@@ -28,9 +28,17 @@ module.exports = function banner(req, res) {
 <style>body{margin:0;overflow:hidden}iframe{display:block;border:0}</style></head>
 <body><script nonce="${nonce}">
 window.atOptions = ${JSON.stringify(options)};
+function unavailable() {
+  parent.postMessage('banner-unavailable', '*');
+}
 window.addEventListener('error', function (event) {
-  if (event.target.id === 'creative') parent.postMessage('banner-unavailable', '*');
+  if (event.target.id === 'creative') unavailable();
 }, true);
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    if (!document.querySelector('iframe, img, video, canvas')) unavailable();
+  }, 8000);
+});
 </script>
 <script id="creative" data-cfasync="false" src="${host}/22/${key}"></script>
 </body></html>`);

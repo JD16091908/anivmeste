@@ -19,7 +19,7 @@
     [frame.width, frame.height] = size.split('x');
     frame.title = 'Реклама';
     frame.loading = 'lazy';
-    frame.referrerPolicy = 'no-referrer';
+    frame.referrerPolicy = 'origin';
     frame.sandbox = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
     frame.src = '/ads/' + size;
     slot.append(frame);
