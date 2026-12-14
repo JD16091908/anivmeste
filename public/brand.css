@@ -296,6 +296,18 @@ button, input { font-family: inherit; }
   grid-template-columns:minmax(0,1fr);
   grid-template-areas:"player";
 }
+#watchBanner {
+  margin: 16px auto 0;
+  overflow: hidden;
+  text-align: center;
+  color: #aaa4bf;
+  font-size: 11px;
+  letter-spacing: .06em;
+}
+#watchBanner::before { content: "Реклама"; display: block; margin-bottom: 5px; }
+#watchBanner iframe { display: block; margin: auto; border: 0; }
+.cinema-mode #watchBanner, #watchBanner[hidden] { display: none; }
+
 .room-page.cinema-mode .player-shell {
   justify-self:center;
   max-width:calc((100dvh - 100px) * 16 / 9);

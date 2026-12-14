@@ -33,7 +33,7 @@ app.use(helmet({
       styleSrcAttr: ["'unsafe-inline'"],
       imgSrc: ["'self'", 'https:', 'data:'],
       fontSrc: ["'self'"],
-      frameSrc: ['https:'],
+      frameSrc: ["'self'", 'https:'],
       connectSrc: ["'self'", 'wss://anivmeste.ru', ...(production ? [] : ['ws://localhost:*', 'ws://127.0.0.1:*'])],
       upgradeInsecureRequests: production ? [] : null
     }
@@ -58,6 +58,7 @@ const limit = max => rateLimit({
 });
 
 app.use(limit(360));
+app.get('/ads/:size', require('./banner'));
 app.use('/api', limit(120), (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (!sameSite(req)) return res.status(403).json({ error: 'Запрос отклонён' });

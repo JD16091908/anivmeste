@@ -21,6 +21,32 @@ before(async () => {
 });
 after(() => new Promise(resolve => io.close(resolve)));
 
+test('Banner scripts are confined to fixed sandboxed ad documents', async () => {
+  for (const size of ['320x50', '728x90']) {
+    const res = await fetch(base + '/ads/' + size);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const csp = res.headers.get('content-security-policy');
+    const nonce = html.match(/<script nonce="([^"]+)"/)[1];
+    assert.ok(csp.includes("script-src 'nonce-" + nonce + "' https://bancadeltempoidea.org"));
+    assert.match(csp, /sandbox allow-scripts/);
+    assert.doesNotMatch(csp, /allow-same-origin|allow-top-navigation/);
+    assert.match(csp, /frame-ancestors 'self'/);
+    const options = JSON.parse(html.match(/window.atOptions = (.+);/)[1]);
+    assert.equal(options.width + 'x' + options.height, size);
+    assert.equal(options.format, 'iframe');
+    assert.ok(html.includes('src="https://bancadeltempoidea.org/22/' + options.key + '"'));
+  }
+  assert.equal((await fetch(base + '/ads/other')).status, 404);
+  for (const path of ['/room/solo', '/room/testing']) {
+    const res = await fetch(base + path);
+    assert.match(res.headers.get('content-security-policy'), /script-src 'self';/);
+    const html = await res.text();
+    assert.match(html, /id="watchBanner" hidden/);
+    assert.doesNotMatch(html, /bancadeltempoidea/);
+  }
+});
+
 async function cookie() {
   const res = await fetch(base + '/room/testing');
   const header = res.headers.get('set-cookie');
